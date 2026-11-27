@@ -5,9 +5,12 @@ namespace App\Mcp;
 use App\Enums\HarnessType;
 use App\Enums\MemoryScope;
 use App\Enums\MemoryType;
+use App\Enums\SkillScope;
+use App\Enums\SkillStatus;
 use App\Jobs\CurateCaptureJob;
 use App\Models\ApiToken;
 use App\Models\Memory;
+use App\Models\Skill;
 use App\Services\ConfirmationGuard;
 use App\Services\Curation\CaptureSanitizer;
 use App\Services\Curation\CaptureService;
@@ -21,6 +24,7 @@ use App\Services\KnowledgeGraph\RelationProposer;
 use App\Services\McpAccessPolicy;
 use App\Services\MemoryService;
 use App\Services\Search\MemorySearchService;
+use App\Services\Skills\SkillSearchService;
 use Illuminate\Auth\Access\AuthorizationException;
 
 class MemoryMcpServer
@@ -287,6 +291,39 @@ class MemoryMcpServer
                     'required' => ['harness'],
                 ],
             ],
+            'skill_search' => [
+                'name' => 'skill_search',
+                'description' => 'Busca skills publicadas por texto, retornando apenas metadados (nome, versão, escopo, descrição). Use antes de skill_fetch.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => ['type' => 'string', 'description' => 'Termo de busca'],
+                        'scope' => ['type' => 'string', 'enum' => array_column(SkillScope::cases(), 'value'), 'description' => 'Filtrar por tier'],
+                        'limit' => ['type' => 'integer', 'default' => 10],
+                    ],
+                    'required' => ['query'],
+                ],
+            ],
+            'skill_fetch' => [
+                'name' => 'skill_fetch',
+                'description' => 'Retorna o SKILL.md completo de uma skill publicada (sob demanda). Chame somente quando for usar a skill.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'slug' => ['type' => 'string', 'description' => 'Slug da skill'],
+                        'version' => ['type' => 'string', 'description' => 'Versão opcional'],
+                    ],
+                    'required' => ['slug'],
+                ],
+            ],
+            'skill_scopes' => [
+                'name' => 'skill_scopes',
+                'description' => 'Lista as skills publicadas agrupadas por tier (project/shared/global/team/hub)',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [],
+                ],
+            ],
         ];
     }
 
@@ -375,6 +412,9 @@ class MemoryMcpServer
                 'harness_provision' => $this->toolHarnessProvision($args),
                 'harness_installer_script' => $this->toolHarnessInstallerScript($args),
                 'harness_hook_script' => $this->toolHarnessHookScript($args),
+                'skill_search' => $this->toolSkillSearch($args),
+                'skill_fetch' => $this->toolSkillFetch($args),
+                'skill_scopes' => $this->toolSkillScopes(),
                 default => null,
             };
         } catch (AuthorizationException $exception) {
@@ -996,6 +1036,40 @@ class MemoryMcpServer
                 ? 'Captura recebida e enfileirada para curadoria.'
                 : 'Captura idêntica já existente — ignorada (idempotência).',
         ];
+    }
+
+    private function toolSkillSearch(array $args): array
+    {
+        $query = (string) ($args['query'] ?? '');
+        $scope = isset($args['scope']) ? (string) $args['scope'] : null;
+        $limit = (int) ($args['limit'] ?? 10);
+
+        return ['results' => app(SkillSearchService::class)->search($query, $scope, $limit)];
+    }
+
+    private function toolSkillFetch(array $args): array
+    {
+        $slug = (string) ($args['slug'] ?? '');
+        $version = isset($args['version']) ? (string) $args['version'] : null;
+        $found = app(SkillSearchService::class)->fetch($slug, $version);
+
+        return $found ?? ['error' => "Skill não encontrada: {$slug}"];
+    }
+
+    private function toolSkillScopes(): array
+    {
+        $grouped = [];
+
+        foreach (Skill::query()->where('status', SkillStatus::PUBLISHED)->get() as $skill) {
+            $scope = $skill->scope instanceof SkillScope ? $skill->scope->value : (string) $skill->scope;
+            $grouped[$scope][] = [
+                'slug' => $skill->slug,
+                'name' => $skill->name,
+                'version' => $skill->version,
+            ];
+        }
+
+        return ['scopes' => $grouped];
     }
 
     private function response(int|string|null $id, array $result): array
