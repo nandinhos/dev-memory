@@ -24,6 +24,8 @@ class Skill extends Model
         'classification',
         'harness_compat',
         'published_at',
+        'embedding_model',
+        'embedding_hash',
     ];
 
     protected $casts = [
