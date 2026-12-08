@@ -79,13 +79,18 @@ class CurateCaptureJob implements ShouldQueue
                 return;
             }
 
+            $captureScope = $this->capture->scope === MemoryScope::PERSONAL->value
+                ? MemoryScope::PERSONAL
+                : MemoryScope::PROJECT;
+
             $memory = $memories->create([
                 'title' => $draft->title,
                 'description' => $this->buildDescription($draft),
                 'type' => $draft->category,
                 'stack' => $this->buildStack($draft),
-                'scope' => MemoryScope::PROJECT,
-                'project_id' => $this->capture->project_id,
+                'scope' => $captureScope,
+                'project_id' => $captureScope === MemoryScope::PROJECT ? $this->capture->project_id : null,
+                'user_id' => $captureScope === MemoryScope::PERSONAL ? $this->capture->user_id : null,
                 'validation_status' => ValidationStatus::PENDING,
                 'source_system' => MemorySource::CAPTURE,
                 'source_project' => $this->capture->source_project,

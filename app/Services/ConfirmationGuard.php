@@ -18,13 +18,13 @@ class ConfirmationGuard
     /**
      * Issue a confirmation token and the preview of what will be affected.
      */
-    public function challenge(string $action, string $targetId, array $preview): array
+    public function challenge(string $action, string $targetId, array $preview, string $actorId = 'local'): array
     {
         $token = Str::random(24);
 
         Cache::put(
             $this->key($token),
-            ['action' => $action, 'target' => $targetId],
+            ['action' => $action, 'target' => $targetId, 'actor' => $actorId],
             now()->addMinutes(self::TTL_MINUTES),
         );
 
@@ -41,9 +41,9 @@ class ConfirmationGuard
 
     /**
      * Validate and consume a token. Returns true only if it matches the
-     * exact action+target; the token is single-use.
+     * exact action+target+actor; the token is single-use.
      */
-    public function consume(string $action, string $targetId, ?string $token): bool
+    public function consume(string $action, string $targetId, ?string $token, string $actorId = 'local'): bool
     {
         if ($token === null || $token === '') {
             return false;
@@ -51,7 +51,10 @@ class ConfirmationGuard
 
         $data = Cache::get($this->key($token));
 
-        if ($data === null || $data['action'] !== $action || $data['target'] !== $targetId) {
+        if ($data === null
+            || ($data['action'] ?? null) !== $action
+            || ($data['target'] ?? null) !== $targetId
+            || ($data['actor'] ?? 'local') !== $actorId) {
             return false;
         }
 

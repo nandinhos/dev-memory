@@ -64,7 +64,9 @@ class RecurrenceScorer
 
         $filters = [];
 
-        if ($capture?->project_id !== null) {
+        if ($capture?->scope === 'personal' && $capture?->user_id !== null) {
+            $filters['visible_personal_user_id'] = $capture->user_id;
+        } elseif ($capture?->project_id !== null) {
             $filters['visible_project_id'] = $capture->project_id;
         }
 

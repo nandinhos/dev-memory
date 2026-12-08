@@ -12,7 +12,7 @@ class HarnessHookGenerator
     public function generateHookScript(HarnessType $harness, string $mcpUrl, ?string $apiToken = null): string
     {
         $harnessLabel = $harness->label();
-        $tokenHeader = $apiToken ? "Authorization: Bearer {$apiToken}" : 'Authorization: Bearer YOUR_API_TOKEN';
+        $tokenHeader = $apiToken ? "Authorization: Bearer {$apiToken}" : 'Authorization: Bearer $API_TOKEN';
         $harnessSlug = $harness->value;
 
         $script = [];
@@ -21,9 +21,16 @@ class HarnessHookGenerator
         $script[] = '# Executado em background após conclusão de tarefa/ferramenta';
         $script[] = '';
         $script[] = 'set -euo pipefail';
+
+        if (! $apiToken) {
+            $script[] = '';
+            $script[] = 'API_TOKEN="${DEV_MEMORY_MCP_TOKEN:-$(grep -E \'^DEV_MEMORY_MCP_TOKEN=\' .env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d \'"\\\'\' || true)}"';
+            $script[] = 'if [ -z "$API_TOKEN" ]; then exit 0; fi';
+        }
         $script[] = '';
         $script[] = '# Coleta metadados do repositório local';
         $script[] = 'PROJECT_NAME=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")';
+        $script[] = 'REPO_REMOTE=$(git config --get remote.origin.url 2>/dev/null || echo "")';
         $script[] = 'COMMIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "none")';
         $script[] = 'BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")';
         $script[] = '';
@@ -48,6 +55,7 @@ class HarnessHookGenerator
         $script[] = 'curl -s -X POST "'.$mcpUrl.'" \\';
         $script[] = '  -H "Content-Type: application/json" \\';
         $script[] = '  -H "'.$tokenHeader.'" \\';
+        $script[] = '  -H "X-MCP-Project-Repo: $REPO_REMOTE" \\';
         $script[] = '  -d "$PAYLOAD" >/dev/null 2>&1 &';
         $script[] = '';
 
@@ -60,7 +68,7 @@ class HarnessHookGenerator
     public function generatePreflightHookScript(HarnessType $harness, string $mcpUrl, ?string $apiToken = null): string
     {
         $harnessLabel = $harness->label();
-        $tokenHeader = $apiToken ? "Authorization: Bearer {$apiToken}" : 'Authorization: Bearer YOUR_API_TOKEN';
+        $tokenHeader = $apiToken ? "Authorization: Bearer {$apiToken}" : 'Authorization: Bearer $API_TOKEN';
 
         $script = [];
         $script[] = '#!/usr/bin/env bash';
@@ -68,6 +76,12 @@ class HarnessHookGenerator
         $script[] = '# Consulta preventiva de lições, causalidade do grafo e riscos antes da execução';
         $script[] = '';
         $script[] = 'set -euo pipefail';
+
+        if (! $apiToken) {
+            $script[] = '';
+            $script[] = 'API_TOKEN="${DEV_MEMORY_MCP_TOKEN:-$(grep -E \'^DEV_MEMORY_MCP_TOKEN=\' .env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d \'"\\\'\' || true)}"';
+            $script[] = 'if [ -z "$API_TOKEN" ]; then exit 0; fi';
+        }
         $script[] = '';
         $script[] = '# Garante que jq e curl existam sem falhar a sessão do usuário';
         $script[] = 'if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then';
@@ -93,6 +107,7 @@ class HarnessHookGenerator
         $script[] = 'fi';
         $script[] = '';
         $script[] = 'PROJECT_NAME=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")';
+        $script[] = 'REPO_REMOTE=$(git config --get remote.origin.url 2>/dev/null || echo "")';
         $script[] = 'TASK_DESC="${*:-$PROJECT_NAME}"';
         $script[] = '';
         $script[] = '# Monta o payload JSON-RPC para o endpoint MCP chamando hub_briefing';
@@ -105,6 +120,7 @@ class HarnessHookGenerator
         $script[] = 'RESPONSE=$(curl -s --max-time 3 -X POST "'.$mcpUrl.'" \\';
         $script[] = '  -H "Content-Type: application/json" \\';
         $script[] = '  -H "'.$tokenHeader.'" \\';
+        $script[] = '  -H "X-MCP-Project-Repo: $REPO_REMOTE" \\';
         $script[] = '  -d "$PAYLOAD" 2>/dev/null || echo "")';
         $script[] = '';
         $script[] = 'if [ -z "$RESPONSE" ]; then';
@@ -117,7 +133,7 @@ class HarnessHookGenerator
         $script[] = '    exit 0';
         $script[] = 'fi';
         $script[] = '';
-        $script[] = 'TOTAL=$(echo "$RAW_TEXT" | jq -r \'.total_memories // 0\' 2>/dev/null || echo "0")';
+        $script[] = 'TOTAL=$(echo "$RAW_TEXT" | jq -r \'(.total_memories // (((.known_risks // .errors // []) | length) + ((.approved_patterns // .best_practices // []) | length) + ((.relevant_lessons // []) | length)))\' 2>/dev/null || echo "0")';
         $script[] = 'if [ "$TOTAL" -eq 0 ]; then';
         $script[] = '    exit 0';
         $script[] = 'fi';
@@ -127,19 +143,19 @@ class HarnessHookGenerator
         $script[] = 'INSIGHTS_COUNT=$(echo "$RAW_TEXT" | jq -r \'.graph_insights | length // 0\' 2>/dev/null || echo "0")';
         $script[] = 'if [ "$INSIGHTS_COUNT" -gt 0 ]; then';
         $script[] = '    echo -e "\\033[1;36m  ↳ Causalidade & Relacionamentos no Grafo (Graph RAG):\\033[0m"';
-        $script[] = '    echo "$RAW_TEXT" | jq -r \'.graph_insights[] | "    • [\(.relation)] \(.title) (confiança: \(.confidence))"\' 2>/dev/null | head -n 5 || true';
+        $script[] = '    echo "$RAW_TEXT" | jq -r \'.graph_insights[] | "    • [\(.relation)] \(.target_title // .title) (confiança: \(.confidence))"\' 2>/dev/null | head -n 5 || true';
         $script[] = 'fi';
         $script[] = '';
-        $script[] = 'ERRORS_COUNT=$(echo "$RAW_TEXT" | jq -r \'.errors | length // 0\' 2>/dev/null || echo "0")';
+        $script[] = 'ERRORS_COUNT=$(echo "$RAW_TEXT" | jq -r \'(.known_risks // .errors // []) | length\' 2>/dev/null || echo "0")';
         $script[] = 'if [ "$ERRORS_COUNT" -gt 0 ]; then';
         $script[] = '    echo -e "\\033[0;31m  ↳ Erros Críticos Catalogados (Evitar):\\033[0m"';
-        $script[] = '    echo "$RAW_TEXT" | jq -r \'.errors[] | "    ⚠️  \(.title)"\' 2>/dev/null | head -n 5 || true';
+        $script[] = '    echo "$RAW_TEXT" | jq -r \'(.known_risks // .errors // [])[] | "    ⚠️  \(.title)"\' 2>/dev/null | head -n 5 || true';
         $script[] = 'fi';
         $script[] = '';
-        $script[] = 'BP_COUNT=$(echo "$RAW_TEXT" | jq -r \'.best_practices | length // 0\' 2>/dev/null || echo "0")';
+        $script[] = 'BP_COUNT=$(echo "$RAW_TEXT" | jq -r \'(.approved_patterns // .best_practices // []) | length\' 2>/dev/null || echo "0")';
         $script[] = 'if [ "$BP_COUNT" -gt 0 ]; then';
         $script[] = '    echo -e "\\033[0;32m  ↳ Boas Práticas Recomendadas:\\033[0m"';
-        $script[] = '    echo "$RAW_TEXT" | jq -r \'.best_practices[] | "    ⭐ \(.title)"\' 2>/dev/null | head -n 5 || true';
+        $script[] = '    echo "$RAW_TEXT" | jq -r \'(.approved_patterns // .best_practices // [])[] | "    ⭐ \(.title)"\' 2>/dev/null | head -n 5 || true';
         $script[] = 'fi';
         $script[] = '';
 

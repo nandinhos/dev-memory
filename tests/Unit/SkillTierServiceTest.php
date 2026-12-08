@@ -19,7 +19,7 @@ class SkillTierServiceTest extends TestCase
 
     public function test_global_skill_respects_include_global_and_consume(): void
     {
-        $svc = new SkillTierService();
+        $svc = new SkillTierService;
 
         $this->assertTrue($svc->appliesToProject(
             ['scope' => 'global'],
@@ -39,7 +39,7 @@ class SkillTierServiceTest extends TestCase
 
     public function test_shared_skill_only_applies_to_listed_projects(): void
     {
-        $svc = new SkillTierService();
+        $svc = new SkillTierService;
         $skill = ['scope' => 'shared', 'projects' => ['a', 'b']];
 
         $this->assertTrue($svc->appliesToProject($skill, ['project' => 'a', 'consume' => ['shared']]));
@@ -49,7 +49,7 @@ class SkillTierServiceTest extends TestCase
 
     public function test_project_skill_only_for_owner(): void
     {
-        $svc = new SkillTierService();
+        $svc = new SkillTierService;
         $skill = ['scope' => 'project', 'projects' => ['bca_scrap_v2']];
 
         $this->assertTrue($svc->appliesToProject($skill, ['project' => 'bca_scrap_v2', 'consume' => ['project']]));
@@ -58,7 +58,7 @@ class SkillTierServiceTest extends TestCase
 
     public function test_harness_dirs_maps_known_harnesses(): void
     {
-        $svc = new SkillTierService();
+        $svc = new SkillTierService;
         $dirs = $svc->harnessDirs(['claude', 'codex', 'unknown']);
 
         $this->assertSame(['claude' => '.claude/skills', 'codex' => '.codex/skills'], $dirs);

@@ -54,15 +54,55 @@ class SkillSearchService
      */
     public function fetch(string $slug, ?string $version = null): ?array
     {
-        $repo = (string) config('services.skills_repo.path');
+        if (! preg_match('/^[a-z0-9][a-z0-9_-]*$/i', $slug)) {
+            return null;
+        }
 
-        foreach ([$repo.'/global/'.$slug.'/SKILL.md', $repo.'/skills/'.$slug.'/SKILL.md'] as $path) {
-            if (is_file($path)) {
+        $repo = (string) config('services.skills_repo.path');
+        $repoReal = realpath($repo);
+
+        if ($repoReal === false) {
+            return null;
+        }
+
+        $skill = Skill::query()
+            ->where('slug', $slug)
+            ->where('status', SkillStatus::PUBLISHED)
+            ->when($version !== null && $version !== '', fn ($q) => $q->where('version', $version))
+            ->first();
+
+        $candidates = [];
+
+        if ($skill !== null) {
+            $scope = $skill->scope instanceof SkillScope ? $skill->scope->value : (string) $skill->scope;
+            $projects = is_array($skill->projects) ? $skill->projects : [];
+
+            $tierDir = match ($scope) {
+                'project' => 'projects/'.($projects[0] ?? 'unknown'),
+                'shared' => 'shared',
+                'team' => 'team',
+                default => 'global',
+            };
+
+            $candidates[] = $repo.'/'.$tierDir.'/'.$slug.'/SKILL.md';
+        }
+
+        if ($skill !== null || $version === null || $version === '') {
+            $candidates[] = $repo.'/global/'.$slug.'/SKILL.md';
+            $candidates[] = $repo.'/skills/'.$slug.'/SKILL.md';
+        }
+
+        foreach (array_unique($candidates) as $path) {
+            $realPath = realpath($path);
+
+            if ($realPath !== false
+                && str_starts_with($realPath, $repoReal.DIRECTORY_SEPARATOR)
+                && is_file($realPath)) {
                 return [
                     'slug' => $slug,
-                    'version' => $version,
+                    'version' => $skill?->version ?? $version,
                     'path' => $path,
-                    'content' => (string) file_get_contents($path),
+                    'content' => (string) file_get_contents($realPath),
                 ];
             }
         }

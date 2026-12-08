@@ -2,6 +2,7 @@
 
 namespace App\Mcp;
 
+use App\Enums\HarnessScope;
 use App\Enums\HarnessType;
 use App\Enums\MemoryScope;
 use App\Enums\MemoryType;
@@ -50,8 +51,8 @@ class MemoryMcpServer
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
-                        'type' => ['type' => 'string', 'enum' => ['error', 'lesson', 'best_practice'], 'description' => 'Filtrar por tipo'],
-                        'scope' => ['type' => 'string', 'enum' => ['project', 'global'], 'description' => 'Filtrar por escopo'],
+                        'type' => ['type' => 'string', 'enum' => array_column(MemoryType::cases(), 'value'), 'description' => 'Filtrar por tipo'],
+                        'scope' => ['type' => 'string', 'enum' => array_column(MemoryScope::cases(), 'value'), 'description' => 'Filtrar por escopo'],
                         'stack' => ['type' => 'string', 'description' => 'Filtrar por stack (ex: Laravel)'],
                         'limit' => ['type' => 'integer', 'default' => 20, 'description' => 'Número máximo de resultados'],
                     ],
@@ -119,9 +120,9 @@ class MemoryMcpServer
                     'properties' => [
                         'title' => ['type' => 'string', 'description' => 'Título da memória'],
                         'description' => ['type' => 'string', 'description' => 'Descrição detalhada'],
-                        'type' => ['type' => 'string', 'enum' => ['error', 'lesson', 'best_practice'], 'description' => 'Tipo'],
+                        'type' => ['type' => 'string', 'enum' => array_column(MemoryType::cases(), 'value'), 'description' => 'Tipo'],
                         'stack' => ['type' => 'string', 'description' => 'Stack (ex: Laravel)'],
-                        'scope' => ['type' => 'string', 'enum' => ['project', 'global'], 'default' => 'project'],
+                        'scope' => ['type' => 'string', 'enum' => array_column(MemoryScope::cases(), 'value'), 'description' => 'Escopo (padrão segue o escopo do token: project ou personal)'],
                         'probe_exit_code' => ['type' => 'integer', 'description' => 'Fast-track (Curadoria v2 §5.4): exit code do probe determinístico; 0 é pré-requisito'],
                         'probe_platform' => ['type' => 'string', 'description' => 'Fast-track: manifesto de plataforma (ex: "Linux x86_64 php 8.3 abc1234")'],
                         'probe_output_hash' => ['type' => 'string', 'description' => 'Fast-track: hash da saída/asserção do probe (não-vazia)'],
@@ -148,9 +149,9 @@ class MemoryMcpServer
                         'id' => ['type' => 'string', 'description' => 'UUID da memória'],
                         'title' => ['type' => 'string'],
                         'description' => ['type' => 'string'],
-                        'type' => ['type' => 'string', 'enum' => ['error', 'lesson', 'best_practice', 'workaround', 'architecture_decision', 'anti_pattern']],
+                        'type' => ['type' => 'string', 'enum' => array_column(MemoryType::cases(), 'value')],
                         'stack' => ['type' => 'string'],
-                        'scope' => ['type' => 'string', 'enum' => ['project', 'global']],
+                        'scope' => ['type' => 'string', 'enum' => array_column(MemoryScope::cases(), 'value')],
                     ],
                     'required' => ['id'],
                 ],
@@ -233,6 +234,7 @@ class MemoryMcpServer
                     'properties' => [
                         'harness' => ['type' => 'string', 'enum' => array_column(HarnessType::cases(), 'value')],
                         'name' => ['type' => 'string', 'description' => 'Nome do perfil (ex: default, trabalho)', 'default' => 'default'],
+                        'scope' => ['type' => 'string', 'enum' => array_column(HarnessScope::cases(), 'value'), 'description' => 'Camada: machine (global ~/), project (repo) ou hybrid (inferido se omitido)'],
                         'description' => ['type' => 'string'],
                         'files' => [
                             'type' => 'array',
@@ -256,7 +258,20 @@ class MemoryMcpServer
             ],
             'harness_provision' => [
                 'name' => 'harness_provision',
-                'description' => 'Retorna o plano de instalação para replicar um perfil de harness numa máquina limpa (passos write_file + notas). Aplique os passos localmente.',
+                'description' => 'Retorna o plano de instalação para replicar um perfil de harness numa máquina limpa ou repositório (passos write_file + notas).',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'harness' => ['type' => 'string', 'enum' => array_column(HarnessType::cases(), 'value')],
+                        'name' => ['type' => 'string', 'default' => 'default'],
+                        'layer' => ['type' => 'string', 'enum' => ['all', 'machine', 'project'], 'default' => 'all', 'description' => 'Filtrar passos por camada (machine = ~/, project = repositório)'],
+                    ],
+                    'required' => ['harness'],
+                ],
+            ],
+            'harness_export_bundle' => [
+                'name' => 'harness_export_bundle',
+                'description' => 'Exporta um perfil de harness em Bundle JSON portátil (com manifesto de camadas e checksum SHA-256).',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -264,6 +279,18 @@ class MemoryMcpServer
                         'name' => ['type' => 'string', 'default' => 'default'],
                     ],
                     'required' => ['harness'],
+                ],
+            ],
+            'harness_import_bundle' => [
+                'name' => 'harness_import_bundle',
+                'description' => 'Importa um Bundle JSON portátil (dev-memory.harness-bundle.v1), validando checksum SHA-256, paths seguros e sanitizando segredos.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'bundle' => ['type' => 'object', 'description' => 'Objeto JSON do bundle exportado'],
+                        'name' => ['type' => 'string', 'description' => 'Nome opcional para sobrescrever o nome do perfil'],
+                    ],
+                    'required' => ['bundle'],
                 ],
             ],
             'harness_installer_script' => [
@@ -289,6 +316,19 @@ class MemoryMcpServer
                         'mcp_url' => ['type' => 'string', 'description' => 'URL do endpoint MCP (ex: https://devmemory.fssdev.com.br/api/mcp)', 'default' => 'https://devmemory.fssdev.com.br/api/mcp'],
                     ],
                     'required' => ['harness'],
+                ],
+            ],
+            'project_couple_check' => [
+                'name' => 'project_couple_check',
+                'description' => 'Executa o handshake e crosscheck de acoplamento MCP entre o repositório Git local e o projeto/token vinculado no Dev Memory Hub.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'repository_url' => ['type' => 'string', 'description' => 'URL do git remote origin ou formato owner/repo (ex: https://github.com/org/app)'],
+                        'branch' => ['type' => 'string', 'description' => 'Branch atual do repositório local (opcional)'],
+                        'client' => ['type' => 'string', 'description' => 'Cliente/CLI que ativou o acoplamento (ex: antigravity, claude-code, codex, bash-coupler)'],
+                    ],
+                    'required' => ['repository_url'],
                 ],
             ],
             'skill_search' => [
@@ -410,8 +450,11 @@ class MemoryMcpServer
                 'harness_capture' => $this->toolHarnessCapture($args),
                 'harness_list' => $this->toolHarnessList(),
                 'harness_provision' => $this->toolHarnessProvision($args),
+                'harness_export_bundle' => $this->toolHarnessExportBundle($args),
+                'harness_import_bundle' => $this->toolHarnessImportBundle($args),
                 'harness_installer_script' => $this->toolHarnessInstallerScript($args),
                 'harness_hook_script' => $this->toolHarnessHookScript($args),
+                'project_couple_check' => $this->toolProjectCoupleCheck($args),
                 'skill_search' => $this->toolSkillSearch($args),
                 'skill_fetch' => $this->toolSkillFetch($args),
                 'skill_scopes' => $this->toolSkillScopes(),
@@ -637,7 +680,7 @@ class MemoryMcpServer
         $allowedScopes = array_column(MemoryScope::cases(), 'value');
 
         $type = $args['type'] ?? null;
-        $scope = $args['scope'] ?? 'project';
+        $scope = $args['scope'] ?? $this->access()->defaultWriteScope($this->token)->value;
 
         if (trim((string) ($args['title'] ?? '')) === '' || trim((string) ($args['description'] ?? '')) === '') {
             return ['error' => 'title e description são obrigatórios'];
@@ -655,9 +698,18 @@ class MemoryMcpServer
             return ['error' => 'Apenas administradores podem criar memórias globais.'];
         }
 
+        if (! $this->access()->isOperator($this->token)) {
+            if ($this->access()->isPersonal($this->token) && $scope !== MemoryScope::PERSONAL->value) {
+                return ['error' => 'Token pessoal só pode criar memórias no escopo personal.'];
+            }
+            if (! $this->access()->isPersonal($this->token) && $scope !== MemoryScope::PROJECT->value) {
+                return ['error' => 'Token de projeto só pode criar memórias no escopo project.'];
+            }
+        }
+
         // Fast-Track (Curadoria v2 §2.1/§5.4): probe completo + zero-leak
-        // promove direto a validated/project. Qualquer requisito faltando
-        // (ou segredo detectado) cai no Review Gate: pending.
+        // promove direto a validated/project (ou personal). Qualquer requisito
+        // faltando (ou segredo detectado) cai no Review Gate: pending.
         // Trilha A (fato externo): referência oficial + versão pinada +
         // probe de integração (exit 0 + hash). Sem pin, sem fast-track.
         $zeroLeak = app(CaptureSanitizer::class)
@@ -665,13 +717,13 @@ class MemoryMcpServer
             ->totalRedactions() === 0;
         $probeOk = ($args['probe_exit_code'] ?? null) === 0
             && trim((string) ($args['probe_output_hash'] ?? '')) !== '';
-        $isProject = $scope === MemoryScope::PROJECT->value;
+        $isLocalScope = in_array($scope, [MemoryScope::PROJECT->value, MemoryScope::PERSONAL->value], true);
 
         $track = null;
-        if ($isProject && $zeroLeak && $probeOk
+        if ($isLocalScope && $zeroLeak && $probeOk
             && trim((string) ($args['probe_platform'] ?? '')) !== '') {
             $track = 'probe';
-        } elseif ($isProject && $zeroLeak && $probeOk
+        } elseif ($isLocalScope && $zeroLeak && $probeOk
             && trim((string) ($args['official_reference'] ?? '')) !== ''
             && trim((string) ($args['reference_version'] ?? '')) !== '') {
             $track = 'reference';
@@ -685,6 +737,13 @@ class MemoryMcpServer
             'reference_version' => $track === 'reference' ? trim((string) $args['reference_version']) : null,
             'validated_at' => now()->toIso8601String(),
         ], fn ($value) => $value !== null);
+
+        $projectId = $scope === MemoryScope::PROJECT->value && ! $this->access()->isOperator($this->token)
+            ? $this->access()->projectId($this->token)
+            : null;
+        $userId = $scope === MemoryScope::PERSONAL->value
+            ? ($this->token?->user_id ?? auth()->id())
+            : null;
 
         $memory = app(MemoryService::class)->create([
             'title' => $args['title'],
@@ -700,9 +759,8 @@ class MemoryMcpServer
                 'validated_by' => "fast-track:{$track}",
                 'validation_evidence' => $evidence,
             ] : []),
-            'project_id' => $scope === MemoryScope::PROJECT->value && ! $this->access()->canPublishGlobal($this->token)
-                ? $this->access()->projectId($this->token)
-                : null,
+            'project_id' => $projectId,
+            'user_id' => $userId,
         ]);
 
         return [
@@ -726,6 +784,7 @@ class MemoryMcpServer
             ],
             'by_scope' => [
                 'project' => (clone $memories)->where('scope', 'project')->count(),
+                'personal' => (clone $memories)->where('scope', 'personal')->count(),
                 'global' => (clone $memories)->where('scope', 'global')->count(),
             ],
             'top_stacks' => (clone $memories)->selectRaw('stack, COUNT(*) as count')
@@ -824,9 +883,10 @@ class MemoryMcpServer
 
         $guard = app(ConfirmationGuard::class);
         $token = $args['confirmation_token'] ?? null;
+        $actorId = $this->token?->id ?? 'stdio';
 
         if ($token !== null) {
-            if (! $guard->consume('memory_delete', $memory->id, $token)) {
+            if (! $guard->consume('memory_delete', $memory->id, $token, $actorId)) {
                 return ['error' => 'Token de confirmação inválido ou expirado. Repita a operação sem token para obter um novo.'];
             }
 
@@ -841,19 +901,26 @@ class MemoryMcpServer
             'stack' => $memory->stack,
             'recurrence_count' => $memory->recurrence_count,
             'validation_status' => $memory->validation_status->value,
-        ]);
+        ], $actorId);
     }
 
     private function toolHubBriefing(array $args): array
     {
-        $projectId = $this->access()->isOperator($this->token)
-            ? null
-            : $this->access()->projectId($this->token);
+        $isOperator = $this->access()->isOperator($this->token);
+        $isPersonal = $this->access()->isPersonal($this->token);
+
+        $projectId = (! $isOperator && ! $isPersonal)
+            ? $this->access()->projectId($this->token)
+            : null;
+        $personalUserId = $isPersonal
+            ? $this->access()->personalUserId($this->token)
+            : null;
 
         return app(HubBriefingService::class)->briefing(
             $args['stack'] ?? null,
             $args['description'] ?? null,
             $projectId,
+            $personalUserId,
         );
     }
 
@@ -873,6 +940,9 @@ class MemoryMcpServer
         return [
             'harness' => $harness->value,
             'recommended_paths' => $harness->recommendedPaths(),
+            'machine_paths' => $harness->machinePaths(),
+            'project_paths' => $harness->projectPaths(),
+            'skill_directories' => $harness->skillDirectories(),
             'note' => 'Leia os arquivos que existirem e envie via harness_capture como [{path, content}].',
         ];
     }
@@ -891,6 +961,15 @@ class MemoryMcpServer
             return ['error' => 'files é obrigatório (lista de {path, content})'];
         }
 
+        $scope = isset($args['scope']) ? HarnessScope::tryFrom((string) $args['scope']) : null;
+        if (isset($args['scope']) && $scope === null) {
+            return ['error' => 'Escopo de harness inválido. Use: machine, project ou hybrid.'];
+        }
+
+        $projectId = ($scope !== HarnessScope::MACHINE && $this->token?->project_id !== null)
+            ? $this->token->project_id
+            : null;
+
         try {
             $profile = app(HarnessProfileService::class)->capture(
                 harness: $harness,
@@ -898,6 +977,8 @@ class MemoryMcpServer
                 name: $args['name'] ?? 'default',
                 description: $args['description'] ?? null,
                 owner: $this->token?->user,
+                scope: $scope,
+                projectId: $projectId,
             );
         } catch (\InvalidArgumentException $e) {
             return ['error' => $e->getMessage()];
@@ -912,8 +993,10 @@ class MemoryMcpServer
         return [
             'success' => true,
             'harness' => $profile->harness->value,
+            'scope' => ($profile->scope ?? HarnessScope::HYBRID)->value,
             'name' => $profile->name,
             'version' => $profile->version,
+            'bundle_hash' => $profile->bundle_hash,
             'files_stored' => count($profile->files),
             'files_with_redactions' => $redacted,
             'message' => 'Configuração salva. Segredos foram redigidos automaticamente.',
@@ -927,6 +1010,7 @@ class MemoryMcpServer
                 ->get()
                 ->map(fn ($p) => [
                     'harness' => $p->harness->value,
+                    'scope' => ($p->scope ?? HarnessScope::HYBRID)->value,
                     'name' => $p->name,
                     'version' => $p->version,
                     'files' => count($p->files),
@@ -951,7 +1035,61 @@ class MemoryMcpServer
             return ['error' => 'Perfil não encontrado. Capture a configuração primeiro com harness_capture.'];
         }
 
-        return app(HarnessProfileService::class)->provisionPlan($profile);
+        $layer = isset($args['layer']) ? (string) $args['layer'] : null;
+
+        return app(HarnessProfileService::class)->provisionPlan($profile, $layer);
+    }
+
+    private function toolHarnessExportBundle(array $args): array
+    {
+        $harness = $this->resolveHarness($args['harness'] ?? null);
+
+        if ($harness === null) {
+            return ['error' => 'Harness inválido'];
+        }
+
+        $profile = $this->access()->harnessProfiles($this->token)
+            ->with('project:id,slug')
+            ->where('harness', $harness->value)
+            ->where('name', $args['name'] ?? 'default')
+            ->first();
+
+        if ($profile === null) {
+            return ['error' => 'Perfil não encontrado. Capture a configuração primeiro com harness_capture.'];
+        }
+
+        return app(HarnessProfileService::class)->exportBundle($profile);
+    }
+
+    private function toolHarnessImportBundle(array $args): array
+    {
+        $bundle = $args['bundle'] ?? null;
+
+        if (! is_array($bundle)) {
+            return ['error' => 'bundle deve ser um objeto JSON válido (schema dev-memory.harness-bundle.v1).'];
+        }
+
+        try {
+            $profile = app(HarnessProfileService::class)->importBundle(
+                bundle: $bundle,
+                owner: $this->token?->user,
+                overrideName: isset($args['name']) ? (string) $args['name'] : null,
+                projectId: $this->token?->project_id,
+            );
+        } catch (\InvalidArgumentException $e) {
+            return ['error' => $e->getMessage()];
+        }
+
+        return [
+            'success' => true,
+            'harness' => $profile->harness->value,
+            'scope' => ($profile->scope ?? HarnessScope::HYBRID)->value,
+            'name' => $profile->name,
+            'version' => $profile->version,
+            'bundle_hash' => $profile->bundle_hash,
+            'files_stored' => count($profile->files),
+            'message' => 'Bundle importado e validado com sucesso.',
+        ];
     }
 
     private function toolHarnessInstallerScript(array $args): array
@@ -1008,6 +1146,54 @@ class MemoryMcpServer
         ];
     }
 
+    private function toolProjectCoupleCheck(array $args): array
+    {
+        if ($this->token === null) {
+            return [
+                'verified' => true,
+                'status' => 'local_operator',
+                'message' => 'Transporte stdio local ativo como operador do Dev Memory Hub.',
+            ];
+        }
+
+        $repoInput = trim((string) ($args['repository_url'] ?? ''));
+        if ($repoInput === '') {
+            return ['error' => 'repository_url é obrigatório para o crosscheck de acoplamento.'];
+        }
+
+        $check = $this->token->verifyRepositoryHandshake($repoInput, autoBindIfEmpty: true);
+
+        if ($check['status'] === 'mismatch') {
+            return [
+                'verified' => false,
+                'status' => 'mismatch',
+                'strict_blocked' => $check['blocked'],
+                'token_name' => $this->token->name,
+                'project' => $this->token->project?->slug,
+                'expected_repository' => $check['bound_repository'],
+                'detected_repository' => $check['reported_repository'],
+                'message' => "ALERTA DE CROSSCHECK: O token '{$this->token->name}' pertence ao repositório '{$check['bound_repository']}', mas foi acionado em '{$check['reported_repository']}'.",
+            ];
+        }
+
+        $freshToken = $this->token->fresh(['project']);
+
+        return [
+            'verified' => true,
+            'status' => 'verified',
+            'token_name' => $freshToken->name,
+            'scope' => $freshToken->effectiveScope()->value,
+            'project' => $freshToken->project?->slug,
+            'repository' => $freshToken->project?->repository_slug ?? $check['reported_repository'],
+            'repository_url' => $freshToken->project?->repository_url,
+            'strict_repo_check' => (bool) $freshToken->strict_repo_check,
+            'coupled_at' => $freshToken->coupled_at?->toIso8601String(),
+            'branch' => isset($args['branch']) ? (string) $args['branch'] : null,
+            'client' => isset($args['client']) ? (string) $args['client'] : null,
+            'message' => 'Acoplamento MCP verificado com sucesso! Repositório GitHub e token conferem.',
+        ];
+    }
+
     private function toolMemoryIngest(array $args): array
     {
         $content = $args['content'] ?? '';
@@ -1016,12 +1202,17 @@ class MemoryMcpServer
             return ['error' => 'content é obrigatório'];
         }
 
+        $isOperator = $this->access()->isOperator($this->token);
+        $isPersonal = $this->access()->isPersonal($this->token);
+
         $capture = app(CaptureService::class)->ingest(
             rawContent: $content,
             sourceSystem: $args['source'] ?? 'mcp',
             triggerEvent: $args['trigger'] ?? null,
             sourceProject: $args['project'] ?? null,
-            projectId: $this->access()->isOperator($this->token) ? null : $this->access()->projectId($this->token),
+            projectId: (! $isOperator && ! $isPersonal) ? $this->access()->projectId($this->token) : null,
+            userId: $isPersonal ? $this->access()->personalUserId($this->token) : null,
+            scope: $isPersonal ? MemoryScope::PERSONAL->value : MemoryScope::PROJECT->value,
         );
 
         if ($capture->wasRecentlyCreated) {
@@ -1100,10 +1291,89 @@ class MemoryMcpServer
 
     private function visibilityFilters(): array
     {
-        if ($this->access()->isOperator($this->token)) {
-            return [];
+        return $this->access()->visibilityFilters($this->token);
+    }
+
+    /**
+     * Catálogo estruturado de todas as tools MCP registradas no servidor,
+     * usado pela UI de documentação para garantir paridade 1:1 com o código.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function toolCatalog(): array
+    {
+        $meta = [
+            'memory_list' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token', 'when' => 'Listar e filtrar memórias recentes por tipo, escopo ou stack.', 'example' => ['type' => 'error', 'stack' => 'Laravel', 'limit' => 10]],
+            'memory_search' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token', 'when' => 'Busca híbrida (lexical + vetorial pgvector + RRF + reranker) antes de implementar ou debugar.', 'example' => ['query' => 'CSRF token mismatch Livewire', 'limit' => 5]],
+            'memory_get' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token', 'when' => 'Obter o conteúdo integral, evidências e referência oficial de uma memória por UUID.', 'example' => ['id' => '01950000-0000-7000-8000-000000000001']],
+            'memory_related' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token', 'when' => 'Navegar no Knowledge Graph causal (até 3 saltos) para ver causas, soluções e dependências.', 'example' => ['id' => '01950000-0000-7000-8000-000000000001', 'depth' => 2, 'format' => 'json']],
+            'memory_stats' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token', 'when' => 'Consultar totais visíveis ao token por tipo, escopo e top stacks.', 'example' => (object) []],
+            'relation_extract_propose' => ['category' => 'Leitura & Grafo Causal', 'permission' => 'Qualquer token (revisão admin)', 'when' => 'Propor ligação semântica via IA entre duas memórias (nasce proposed até aprovação humana).', 'example' => ['source_memory_id' => '<uuid-origem>', 'target_memory_id' => '<uuid-destino>', 'relation_hint' => 'resolves']],
+            'memory_create' => ['category' => 'Escrita & Governança', 'permission' => 'Escopo do token (global=admin)', 'when' => 'Registrar diretamente uma memória estruturada (suporta fast-track com probe/referência oficial).', 'example' => ['title' => 'Timeout no pgvector', 'description' => 'Ajustar HNSW ef_search', 'type' => 'lesson', 'stack' => 'PostgreSQL']],
+            'memory_update' => ['category' => 'Escrita & Governança', 'permission' => 'Escrita no escopo do token', 'when' => 'Corrigir ou enriquecer campos de uma memória pertencente ao escopo do token.', 'example' => ['id' => '<uuid>', 'stack' => 'Laravel 13']],
+            'memory_validate' => ['category' => 'Escrita & Governança', 'permission' => 'Escrita no escopo do token', 'when' => 'Marcar memória do escopo como validada após verificação prática.', 'example' => ['id' => '<uuid>']],
+            'memory_promote' => ['category' => 'Escrita & Governança', 'permission' => 'Somente Admin Global', 'when' => 'Promover memória validada para escopo global compartilhado entre todos os tokens.', 'example' => ['id' => '<uuid>']],
+            'memory_delete' => ['category' => 'Escrita & Governança', 'permission' => 'Destrutiva 2-Fases', 'when' => 'Soft-delete seguro: 1ª chamada gera preview + confirmation_token; 2ª chamada confirma.', 'example' => ['id' => '<uuid>', 'confirmation_token' => '<token-24-chars>']],
+            'hub_briefing' => ['category' => 'Inteligência & Curadoria', 'permission' => 'Qualquer token', 'when' => 'Consulta preventiva obrigatória ANTES de planejar/codar: riscos, padrões, lições e conexões do grafo.', 'example' => ['stack' => 'Laravel', 'description' => 'Implementar autenticação MCP por token']],
+            'memory_ingest' => ['category' => 'Inteligência & Curadoria', 'permission' => 'Qualquer token', 'when' => 'Ingerir evento bruto (bug resolvido, decisão); sanitiza segredos, deduplica e cura via fila.', 'example' => ['content' => 'Erro X resolvido aplicando Y...', 'source' => 'antigravity', 'trigger' => 'bug_resolved']],
+            'harness_paths' => ['category' => 'Portabilidade de Harness', 'permission' => 'Qualquer token', 'when' => 'Descobrir os arquivos de config recomendados para capturar de um CLI (claude-code, codex, antigravity, hermes).', 'example' => ['harness' => 'antigravity']],
+            'harness_capture' => ['category' => 'Portabilidade de Harness', 'permission' => 'Qualquer token (dono)', 'when' => 'Enviar arquivos de configuração do harness para o hub (segredos são redigidos automaticamente).', 'example' => ['harness' => 'antigravity', 'name' => 'default', 'files' => [['path' => 'AGENTS.md', 'content' => '...']]]],
+            'harness_list' => ['category' => 'Portabilidade de Harness', 'permission' => 'Perfis do usuário', 'when' => 'Listar perfis de harness salvos e versões disponíveis.', 'example' => (object) []],
+            'harness_provision' => ['category' => 'Portabilidade de Harness', 'permission' => 'Perfis do usuário', 'when' => 'Obter plano passo-a-passo (write_file + notas) para replicar um perfil em máquina limpa ou projeto.', 'example' => ['harness' => 'antigravity', 'name' => 'default', 'layer' => 'all']],
+            'harness_export_bundle' => ['category' => 'Portabilidade de Harness', 'permission' => 'Perfis do usuário', 'when' => 'Exportar o Bundle JSON portátil (camadas + checksum SHA-256) para portar entre hubs/máquinas.', 'example' => ['harness' => 'antigravity', 'name' => 'default']],
+            'harness_import_bundle' => ['category' => 'Portabilidade de Harness', 'permission' => 'Qualquer token (dono)', 'when' => 'Importar um Bundle JSON portátil validando checksum SHA-256 e sanitizando segredos.', 'example' => ['bundle' => ['schema' => 'dev-memory.harness-bundle.v1', 'harness' => 'antigravity', 'files' => [['path' => 'AGENTS.md', 'content' => '# Regras']]]]],
+            'harness_installer_script' => ['category' => 'Portabilidade de Harness', 'permission' => 'Perfis do usuário', 'when' => 'Gerar script Bash idempotente para provisionar o harness em outra máquina.', 'example' => ['harness' => 'antigravity', 'name' => 'default']],
+            'harness_hook_script' => ['category' => 'Portabilidade de Harness', 'permission' => 'Qualquer token', 'when' => 'Gerar script de hook (capture pós-execução ou preflight preventivo) para o harness.', 'example' => ['harness' => 'claude-code', 'hook_type' => 'capture']],
+            'project_couple_check' => ['category' => 'Portabilidade de Harness', 'permission' => 'Qualquer token', 'when' => 'Validar o acoplamento (crosscheck) entre o git remote origin local e o repositório GitHub vinculado ao token.', 'example' => ['repository_url' => 'https://github.com/org/meu-projeto', 'branch' => 'main', 'client' => 'antigravity']],
+            'skill_search' => ['category' => 'Catálogo de Skills', 'permission' => 'Qualquer token', 'when' => 'Buscar skills publicadas por palavra-chave e tier (retorna apenas metadados leves).', 'example' => ['query' => 'laravel', 'scope' => 'global', 'limit' => 10]],
+            'skill_fetch' => ['category' => 'Catálogo de Skills', 'permission' => 'Qualquer token', 'when' => 'Carregar o SKILL.md completo de uma skill específica sob demanda.', 'example' => ['slug' => 'laravel-best-practices']],
+            'skill_scopes' => ['category' => 'Catálogo de Skills', 'permission' => 'Qualquer token', 'when' => 'Listar todas as skills publicadas agrupadas por tier (project/shared/global/team/hub).', 'example' => (object) []],
+        ];
+
+        $catalog = [];
+
+        foreach ($this->tools as $name => $definition) {
+            $schema = $definition['inputSchema'] ?? [];
+            $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+            $required = is_array($schema['required'] ?? null) ? $schema['required'] : [];
+            $info = $meta[$name] ?? [
+                'category' => 'Outros',
+                'permission' => 'Qualquer token',
+                'when' => $definition['description'] ?? '',
+                'example' => (object) [],
+            ];
+
+            $params = [];
+            foreach ($properties as $paramName => $paramSpec) {
+                $params[] = [
+                    'name' => $paramName,
+                    'type' => (string) ($paramSpec['type'] ?? 'any'),
+                    'required' => in_array($paramName, $required, true),
+                    'default' => $paramSpec['default'] ?? null,
+                    'enum' => $paramSpec['enum'] ?? null,
+                    'description' => (string) ($paramSpec['description'] ?? ''),
+                ];
+            }
+
+            $catalog[] = [
+                'name' => $name,
+                'category' => $info['category'],
+                'permission' => $info['permission'],
+                'description' => (string) ($definition['description'] ?? ''),
+                'when' => $info['when'],
+                'params' => $params,
+                'example_payload' => json_encode([
+                    'jsonrpc' => '2.0',
+                    'method' => 'tools/call',
+                    'params' => [
+                        'name' => $name,
+                        'arguments' => $info['example'],
+                    ],
+                    'id' => 1,
+                ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ];
         }
 
-        return ['visible_project_id' => $this->access()->projectId($this->token)];
+        return $catalog;
     }
 }
