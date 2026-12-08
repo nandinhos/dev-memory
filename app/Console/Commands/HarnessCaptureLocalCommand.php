@@ -2,16 +2,20 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\HarnessScope;
 use App\Enums\HarnessType;
 use App\Models\User;
 use App\Services\HarnessProfileService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\File;
 
 class HarnessCaptureLocalCommand extends Command
 {
     protected $signature = 'harness:capture-local
                             {harness=claude-code : Harness a capturar}
                             {--name=default : Nome do perfil}
+                            {--layer=all : Camada: all, machine ou project}
+                            {--include-skills : Inclui arquivos SKILL.md dos diretórios locais do projeto}
                             {--user= : E-mail do administrador dono do perfil}';
 
     protected $description = 'Captura a configuração local de um harness para o hub (segredos redigidos)';
@@ -28,9 +32,16 @@ class HarnessCaptureLocalCommand extends Command
 
         $this->info("=== Capturando config de {$harness->label()} ===");
 
+        $layer = (string) $this->option('layer');
+        $paths = match ($layer) {
+            'machine' => $harness->machinePaths(),
+            'project' => $harness->projectPaths(),
+            default => $harness->recommendedPaths(),
+        };
+
         $files = [];
 
-        foreach ($harness->recommendedPaths() as $path) {
+        foreach ($paths as $path) {
             $resolved = $this->resolvePath($path);
 
             if ($resolved !== null && is_file($resolved) && is_readable($resolved)) {
@@ -38,6 +49,23 @@ class HarnessCaptureLocalCommand extends Command
                 $this->line("  <fg=green>✓</> {$path}");
             } else {
                 $this->line("  <fg=gray>–</> {$path} (não encontrado)");
+            }
+        }
+
+        if ($this->option('include-skills') && $layer !== 'machine') {
+            foreach ($harness->skillDirectories() as $skillDir) {
+                $absDir = base_path($skillDir);
+                if (! is_dir($absDir)) {
+                    continue;
+                }
+                foreach (File::allFiles($absDir) as $fileInfo) {
+                    if ($fileInfo->getFilename() !== 'SKILL.md') {
+                        continue;
+                    }
+                    $relPath = ltrim(str_replace(base_path(), '', $fileInfo->getPathname()), '/');
+                    $files[] = ['path' => $relPath, 'content' => $fileInfo->getContents()];
+                    $this->line("  <fg=green>✓</> {$relPath}");
+                }
             }
         }
 
@@ -53,7 +81,13 @@ class HarnessCaptureLocalCommand extends Command
             return self::FAILURE;
         }
 
-        $profile = $service->capture($harness, $files, $this->option('name'), owner: $owner);
+        $explicitScope = match ($layer) {
+            'machine' => HarnessScope::MACHINE,
+            'project' => HarnessScope::PROJECT,
+            default => null,
+        };
+
+        $profile = $service->capture($harness, $files, $this->option('name'), owner: $owner, scope: $explicitScope);
 
         $this->newLine();
         $this->info("Perfil salvo: {$harness->value}/{$profile->name} v{$profile->version} — ".count($profile->files).' arquivo(s)');

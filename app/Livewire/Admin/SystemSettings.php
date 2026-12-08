@@ -171,6 +171,12 @@ class SystemSettings extends Component
 
     public function testCuration(): void
     {
+        if ($error = $this->unsafeExternalUrlReason($this->curationBaseUrl)) {
+            $this->curationTest = ['type' => 'erro', 'message' => $error];
+
+            return;
+        }
+
         // Testa o que está digitado AGORA (antes de salvar); chave vazia usa a efetiva.
         $apiKey = $this->curationApiKey !== '' ? $this->curationApiKey : (string) config('services.minimax.api_key');
 
@@ -211,6 +217,12 @@ class SystemSettings extends Component
 
     public function testContext7(): void
     {
+        if ($error = $this->unsafeExternalUrlReason($this->context7BaseUrl)) {
+            $this->context7Test = ['type' => 'erro', 'message' => $error];
+
+            return;
+        }
+
         $apiKey = $this->context7ApiKey !== '' ? $this->context7ApiKey : (string) config('services.context7.api_key');
 
         try {
@@ -245,5 +257,42 @@ class SystemSettings extends Component
         foreach (array_keys(SettingsService::OVERRIDES) as $key) {
             $this->sources[$key] = $settings->sourceOf($key);
         }
+    }
+
+    private function unsafeExternalUrlReason(string $url): ?string
+    {
+        $parts = parse_url(trim($url));
+
+        if (! is_array($parts) || ! isset($parts['scheme'], $parts['host'])) {
+            return 'URL inválida para teste de conexão.';
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return 'Esquema de URL não permitido (use http ou https).';
+        }
+
+        $host = strtolower(trim($parts['host'], '[]'));
+        $blockedHosts = ['localhost', 'postgres', 'redis', 'host.docker.internal', 'metadata.google.internal'];
+        if (in_array($host, $blockedHosts, true) || str_ends_with($host, '.internal') || str_ends_with($host, '.local')) {
+            return 'Host interno não permitido para teste externo.';
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return 'Endereços IP privados ou reservados não são permitidos.';
+            }
+
+            return null;
+        }
+
+        if (! app()->environment('testing')) {
+            $resolved = gethostbyname($host);
+            if ($resolved !== $host && filter_var($resolved, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return 'O host informado resolve para um IP interno não permitido.';
+            }
+        }
+
+        return null;
     }
 }

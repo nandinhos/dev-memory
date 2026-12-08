@@ -18,6 +18,7 @@
 /public/storage
 /public/vendor
 /storage/*.key
+/storage/backups/
 /storage/pail
 /vendor
 Homestead.json
@@ -33,3 +34,4 @@ boost.json
 .codex/
 cookies.txt
 /.ceh/
+/docs/handoffs/

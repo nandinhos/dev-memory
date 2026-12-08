@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\SkillScope;
 use App\Enums\SkillStatus;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -18,11 +19,23 @@ class Skill extends Model
         'version',
         'manifest',
         'status',
+        'scope',
+        'projects',
+        'classification',
+        'harness_compat',
+        'published_at',
+        'embedding_model',
+        'embedding_hash',
     ];
 
     protected $casts = [
         'manifest' => 'array',
         'status' => SkillStatus::class,
+        'scope' => SkillScope::class,
+        'projects' => 'array',
+        'classification' => 'array',
+        'harness_compat' => 'array',
+        'published_at' => 'datetime',
     ];
 
     public function skillGroup(): BelongsTo

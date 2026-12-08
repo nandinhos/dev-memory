@@ -27,30 +27,79 @@ enum HarnessType: string
      */
     public function recommendedPaths(): array
     {
+        return array_values(array_unique([...$this->machinePaths(), ...$this->projectPaths()]));
+    }
+
+    /**
+     * Caminhos globais da máquina (~/) — Camada Base Global.
+     *
+     * @return list<string>
+     */
+    public function machinePaths(): array
+    {
         return match ($this) {
             self::CLAUDE_CODE => [
                 '~/.claude/CLAUDE.md',
                 '~/.claude/settings.json',
                 '~/.claude/keybindings.json',
-                '.mcp.json',
             ],
             self::CODEX => [
                 '~/.codex/config.toml',
-                'AGENTS.md',
-                'CLAUDE.md',
-                '.mcp.json',
             ],
             self::ANTIGRAVITY => [
                 '~/.gemini/config/AGENTS.md',
                 '~/.gemini/antigravity/mcp_config.json',
-                'AGENTS.md',
-                '.mcp.json',
             ],
             self::HERMES => [
                 '~/.hermes/config.json',
+            ],
+        };
+    }
+
+    /**
+     * Caminhos relativos ao repositório — Camada de Projeto.
+     *
+     * @return list<string>
+     */
+    public function projectPaths(): array
+    {
+        return match ($this) {
+            self::CLAUDE_CODE => [
+                'CLAUDE.md',
+                '.mcp.json',
+                '.skills.json',
+            ],
+            self::CODEX => [
+                'AGENTS.md',
+                'CLAUDE.md',
+                '.mcp.json',
+                '.skills.json',
+            ],
+            self::ANTIGRAVITY => [
                 'AGENTS.md',
                 '.mcp.json',
+                '.skills.json',
             ],
+            self::HERMES => [
+                'AGENTS.md',
+                '.mcp.json',
+                '.skills.json',
+            ],
+        };
+    }
+
+    /**
+     * Diretórios locais de skills/regras que podem ser incluídos no bundle do projeto.
+     *
+     * @return list<string>
+     */
+    public function skillDirectories(): array
+    {
+        return match ($this) {
+            self::CLAUDE_CODE => ['.claude/skills', '.agents/skills'],
+            self::CODEX => ['.codex/skills', '.agents/skills'],
+            self::ANTIGRAVITY => ['.agents/skills', '.agent/skills'],
+            self::HERMES => ['.agents/skills'],
         };
     }
 

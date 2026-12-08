@@ -97,7 +97,15 @@ class KnowledgeGraphQueryService
             return false;
         }
 
-        return $source->project_id !== null && $source->project_id === $target->project_id;
+        if ($source->scope === MemoryScope::PERSONAL && $target->scope === MemoryScope::PERSONAL) {
+            return $source->user_id !== null && $source->user_id === $target->user_id;
+        }
+
+        if ($source->scope === MemoryScope::PROJECT && $target->scope === MemoryScope::PROJECT) {
+            return $source->project_id !== null && $source->project_id === $target->project_id;
+        }
+
+        return false;
     }
 
     private function pathSegment(KnowledgeEdge $edge, bool $outgoing): array
