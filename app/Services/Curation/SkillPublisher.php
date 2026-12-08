@@ -99,6 +99,46 @@ class SkillPublisher
         }
     }
 
+    /**
+     * Publica respeitando o tier (scope) da skill em layout por diretório.
+     * Aditivo: não altera o comportamento de publish().
+     */
+    public function publishTiered(Skill $skill): Skill
+    {
+        $this->ensureRepo();
+
+        $version = $skill->status === SkillStatus::PUBLISHED
+            ? $this->bumpPatch($skill->version)
+            : $skill->version;
+
+        $scope = $skill->scope?->value ?? 'global';
+        $projects = is_array($skill->projects) ? $skill->projects : [];
+        $relative = match ($scope) {
+            'project' => 'projects/'.($projects[0] ?? 'unknown'),
+            'shared' => 'shared',
+            'team' => 'team',
+            default => 'global',
+        };
+
+        $directory = "{$this->repoPath}/{$relative}/{$skill->slug}";
+        File::ensureDirectoryExists($directory);
+
+        File::put("{$directory}/SKILL.md", $this->renderer->render($skill->manifest));
+        File::put("{$directory}/manifest.json", json_encode(
+            $skill->manifest,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+        ));
+
+        $skill->update(['status' => SkillStatus::PUBLISHED, 'version' => $version]);
+
+        File::put("{$this->repoPath}/README.md", $this->renderIndex());
+
+        $this->git('add', '-A');
+        $this->commit("feat (skills): publica {$skill->slug} v{$version} [{$relative}]");
+
+        return $skill->fresh();
+    }
+
     private function bumpPatch(string $version): string
     {
         $parts = explode('.', $version);

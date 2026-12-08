@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\HarnessScope;
 use App\Enums\HarnessType;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -13,20 +14,29 @@ class HarnessProfile extends Model
 
     protected $fillable = [
         'user_id',
+        'project_id',
         'harness',
+        'scope',
         'name',
         'version',
         'description',
         'files',
+        'bundle_hash',
     ];
 
     protected $casts = [
         'harness' => HarnessType::class,
+        'scope' => HarnessScope::class,
         'files' => 'array',
     ];
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
     }
 }

@@ -22,6 +22,7 @@ class Memory extends Model
 
     protected $fillable = [
         'project_id',
+        'user_id',
         'title',
         'description',
         'type',
@@ -90,6 +91,17 @@ class Memory extends Model
             });
         }
 
+        if (($filters['visible_personal_user_id'] ?? null) !== null) {
+            $userId = $filters['visible_personal_user_id'];
+            $query->where(function ($query) use ($userId) {
+                $query->where('scope', MemoryScope::GLOBAL)
+                    ->orWhere(function ($query) use ($userId) {
+                        $query->where('scope', MemoryScope::PERSONAL)
+                            ->where('user_id', $userId);
+                    });
+            });
+        }
+
         $query->when($filters['type'] ?? null, fn ($q, $type) => $q->where('type', $type)
         );
         $query->when($filters['stack'] ?? null, fn ($q, $stack) => $q->where('stack', 'like', "%{$stack}%")
@@ -127,6 +139,11 @@ class Memory extends Model
         return $query->where('scope', MemoryScope::PROJECT);
     }
 
+    public function scopePersonal($query)
+    {
+        return $query->where('scope', MemoryScope::PERSONAL);
+    }
+
     public function scopeValidated($query)
     {
         return $query->where('validation_status', ValidationStatus::VALIDATED);
@@ -145,6 +162,11 @@ class Memory extends Model
     public function memoryProject(): BelongsTo
     {
         return $this->belongsTo(Project::class, 'project_id');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
     }
 
     public function knowledgeNode(): HasOne

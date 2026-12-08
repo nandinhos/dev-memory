@@ -61,6 +61,7 @@
                     <select wire:model.live="scopeFilter" class="input-neo w-full neo-border-sm shadow-neo-sm px-3 py-2 outline-none font-mono text-sm cursor-pointer">
                         <option value="">Todos</option>
                         <option value="project">Projeto</option>
+                        <option value="personal">Pessoal</option>
                         <option value="global">Global</option>
                     </select>
                 </div>

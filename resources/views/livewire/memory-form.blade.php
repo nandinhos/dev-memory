@@ -58,6 +58,7 @@
                         :erro="$errors->first('scope')"
                     >
                         <option value="project">Projeto</option>
+                        <option value="personal">Pessoal</option>
                         <option value="global">Global</option>
                     </x-neo.select>
 

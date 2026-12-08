@@ -52,7 +52,7 @@ services:
       POSTGRES_USER: '${DB_USERNAME:-dev_memory}'
       POSTGRES_PASSWORD: '${DB_PASSWORD:-secret}'
     ports:
-      - '15432:5432'
+      - '127.0.0.1:15432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -63,7 +63,7 @@ services:
     container_name: dev-memory-redis
     restart: unless-stopped
     ports:
-      - '16379:6379'
+      - '127.0.0.1:16379:6379'
     volumes:
       - redis_data:/data
     networks:

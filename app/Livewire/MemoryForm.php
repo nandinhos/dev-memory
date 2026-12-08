@@ -69,6 +69,7 @@ class MemoryForm extends Component
             'type' => $this->type,
             'stack' => $this->stack ?: null,
             'scope' => $this->scope,
+            'user_id' => $this->scope === MemoryScope::PERSONAL->value ? auth()->id() : null,
             'validation_status' => $this->validation_status,
             'official_reference' => $this->official_reference ?: null,
         ];

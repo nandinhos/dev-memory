@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Enums\MemoryType;
+use App\Enums\SkillScope;
 use App\Enums\SkillStatus;
 use App\Enums\ValidationStatus;
 use App\Models\Memory;
+use App\Models\Project;
 use App\Models\Skill;
 use App\Services\KnowledgeGraph\KnowledgeGraphQueryService;
 use App\Services\Search\MemorySearchService;
@@ -28,35 +30,42 @@ class HubBriefingService
         $this->graphQueryService ??= app(KnowledgeGraphQueryService::class);
     }
 
-    public function briefing(?string $stack = null, ?string $description = null, ?string $visibleProjectId = null): array
-    {
+    public function briefing(
+        ?string $stack = null,
+        ?string $description = null,
+        ?string $visibleProjectId = null,
+        ?int $visiblePersonalUserId = null,
+    ): array {
         $risks = $this->format(
-            $this->visible($this->validated($stack), $visibleProjectId)->where('type', MemoryType::ERROR)
+            $this->visible($this->validated($stack), $visibleProjectId, $visiblePersonalUserId)->where('type', MemoryType::ERROR)
                 ->orderByDesc('recurrence_count')->limit(8)->get()
         );
 
         $patterns = $this->format(
-            $this->visible($this->validated($stack), $visibleProjectId)->where('type', MemoryType::BEST_PRACTICE)
+            $this->visible($this->validated($stack), $visibleProjectId, $visiblePersonalUserId)->where('type', MemoryType::BEST_PRACTICE)
                 ->orderByDesc('recurrence_count')->limit(8)->get()
         );
 
         $lessons = $this->format(
-            $this->visible($this->validated($stack), $visibleProjectId)->where('type', MemoryType::LESSON)
+            $this->visible($this->validated($stack), $visibleProjectId, $visiblePersonalUserId)->where('type', MemoryType::LESSON)
                 ->orderByDesc('recurrence_count')->limit(8)->get()
         );
 
-        $related = $this->format($this->matchDescription($description, $visibleProjectId, $stack));
+        $related = $this->format($this->matchDescription($description, $visibleProjectId, $stack, $visiblePersonalUserId));
 
         $graphInsights = $this->extractGraphInsights([...$risks, ...$patterns, ...$lessons, ...$related]);
 
+        $totalMemories = count($risks) + count($patterns) + count($lessons) + count($related);
+
         return [
             'context' => ['stack' => $stack, 'description' => $description],
+            'total_memories' => $totalMemories,
             'known_risks' => $risks,
             'approved_patterns' => $patterns,
             'relevant_lessons' => $lessons,
             'related_to_description' => $related,
             'graph_insights' => $graphInsights,
-            'skills' => $visibleProjectId === null ? $this->skills($stack) : [],
+            'skills' => $this->skills($stack, $visibleProjectId, $visiblePersonalUserId),
             'summary' => sprintf(
                 '%d risco(s) conhecido(s), %d padrão(ões) aprovado(s), %d lição(ões) relevante(s)%s%s.',
                 count($risks),
@@ -85,8 +94,12 @@ class HubBriefingService
             ->when($stack, fn (Builder $q, string $s) => $q->where('stack', 'like', "%{$s}%"));
     }
 
-    private function matchDescription(?string $description, ?string $visibleProjectId, ?string $stack = null): Collection
-    {
+    private function matchDescription(
+        ?string $description,
+        ?string $visibleProjectId,
+        ?string $stack = null,
+        ?int $visiblePersonalUserId = null,
+    ): Collection {
         if ($description === null || trim($description) === '') {
             return collect();
         }
@@ -97,7 +110,8 @@ class HubBriefingService
         if ($this->searchService !== null) {
             try {
                 $filters = array_filter([
-                    'project_id' => $visibleProjectId,
+                    'visible_project_id' => $visibleProjectId,
+                    'visible_personal_user_id' => $visiblePersonalUserId,
                     'stack' => $stack,
                 ]);
                 $searchResult = $this->searchService->search($description, $filters, limit: 8);
@@ -124,7 +138,7 @@ class HubBriefingService
                     }
                 })
                 ->orderByDesc('recurrence_count')
-                ->limit(8), $visibleProjectId)
+                ->limit(8), $visibleProjectId, $visiblePersonalUserId)
                 ->get();
 
             $found = $found->concat($lexical)->unique('id')->take(8);
@@ -194,8 +208,15 @@ class HubBriefingService
         return collect($insights)->unique(fn ($item) => $item['source_id'].'-'.$item['target_id'].'-'.$item['relation'])->values()->all();
     }
 
-    private function visible(Builder $query, ?string $projectId): Builder
+    private function visible(Builder $query, ?string $projectId, ?int $personalUserId = null): Builder
     {
+        if ($personalUserId !== null) {
+            return $query->where(function (Builder $query) use ($personalUserId) {
+                $query->where('scope', 'global')
+                    ->orWhere(fn (Builder $query) => $query->where('scope', 'personal')->where('user_id', $personalUserId));
+            });
+        }
+
         if ($projectId === null) {
             return $query;
         }
@@ -206,10 +227,33 @@ class HubBriefingService
         });
     }
 
-    private function skills(?string $stack): array
+    private function skills(?string $stack, ?string $visibleProjectId = null, ?int $visiblePersonalUserId = null): array
     {
+        $projectSlug = $visibleProjectId !== null ? Project::find($visibleProjectId)?->slug : null;
+
         return Skill::where('status', SkillStatus::PUBLISHED)
             ->get()
+            ->filter(function (Skill $skill) use ($visibleProjectId, $visiblePersonalUserId, $projectSlug) {
+                $scope = $skill->scope instanceof SkillScope ? $skill->scope->value : (string) $skill->scope;
+
+                if ($visiblePersonalUserId !== null) {
+                    return $scope === SkillScope::GLOBAL->value;
+                }
+
+                if ($visibleProjectId !== null) {
+                    if ($scope === SkillScope::GLOBAL->value) {
+                        return true;
+                    }
+
+                    $projects = is_array($skill->projects) ? $skill->projects : [];
+
+                    return $projectSlug !== null
+                        && in_array($scope, [SkillScope::PROJECT->value, SkillScope::SHARED->value], true)
+                        && in_array($projectSlug, $projects, true);
+                }
+
+                return true;
+            })
             ->filter(function (Skill $skill) use ($stack) {
                 if ($stack === null) {
                     return true;

@@ -32,6 +32,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/memories/{memory}/edit', MemoryForm::class)->name('memories.edit');
 
     Route::middleware('admin')->group(function () {
+        Route::get('/install/harness/{harness}/{name}/bundle', [HarnessInstallerController::class, 'downloadBundle'])->name('harness.bundle');
         Route::get('/install/harness/{harness}/{name?}', [HarnessInstallerController::class, 'download'])->name('harness.installer');
         Route::get('/admin/captures', CapturesInbox::class)->name('admin.captures');
         Route::get('/admin/skill-groups', SkillGroupsReview::class)->name('admin.skill-groups');

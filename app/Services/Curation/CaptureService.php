@@ -24,8 +24,10 @@ class CaptureService
         ?string $sourceProject = null,
         array $metadata = [],
         ?string $projectId = null,
+        ?int $userId = null,
+        string $scope = 'project',
     ): Capture {
-        $key = $this->idempotencyKey($rawContent, $sourceSystem, $sourceProject, $metadata, $projectId);
+        $key = $this->idempotencyKey($rawContent, $sourceSystem, $sourceProject, $metadata, $projectId, $userId, $scope);
 
         $existing = Capture::where('idempotency_key', $key)->first();
 
@@ -38,6 +40,8 @@ class CaptureService
         try {
             return Capture::create([
                 'project_id' => $projectId,
+                'user_id' => $userId,
+                'scope' => $scope,
                 'source_system' => $sourceSystem,
                 'trigger_event' => $triggerEvent,
                 'source_project' => $sourceProject,
@@ -60,6 +64,8 @@ class CaptureService
         ?string $sourceProject,
         array $metadata = [],
         ?string $projectId = null,
+        ?int $userId = null,
+        string $scope = 'project',
     ): string {
         $normalized = mb_strtolower(preg_replace('/\s+/', ' ', trim($rawContent)));
 
@@ -67,6 +73,8 @@ class CaptureService
             $sourceSystem,
             $sourceProject ?? '',
             $projectId ?? '',
+            $scope === 'personal' ? (string) ($userId ?? '') : '',
+            $scope,
             $normalized,
             $metadata['commit'] ?? '',
         ]));

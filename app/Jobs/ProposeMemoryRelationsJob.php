@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Enums\MemoryScope;
 use App\Enums\ValidationStatus;
 use App\Models\KnowledgeEdge;
 use App\Models\KnowledgeNode;
@@ -82,11 +83,16 @@ class ProposeMemoryRelationsJob implements ShouldQueue
             ->whereNotIn('id', $connectedMemoryIds)
             ->where('validation_status', ValidationStatus::VALIDATED)
             ->where(function ($query) use ($memory) {
-                if ($memory->project_id !== null) {
+                if ($memory->scope === MemoryScope::PERSONAL && $memory->user_id !== null) {
+                    $query->where(function ($q) use ($memory) {
+                        $q->where('scope', MemoryScope::PERSONAL->value)
+                            ->where('user_id', $memory->user_id);
+                    })->orWhere('scope', MemoryScope::GLOBAL->value);
+                } elseif ($memory->project_id !== null) {
                     $query->where('project_id', $memory->project_id)
-                        ->orWhere('scope', 'global');
+                        ->orWhere('scope', MemoryScope::GLOBAL->value);
                 } else {
-                    $query->where('scope', 'global');
+                    $query->where('scope', MemoryScope::GLOBAL->value);
                 }
             })
             ->when($memory->stack, function ($query, $stack) {
