@@ -16,6 +16,7 @@ class SettingsService
 {
     /** chave do painel => chave de config sobreposta */
     public const OVERRIDES = [
+        'curation.protocol' => 'services.minimax.protocol',
         'curation.base_url' => 'services.minimax.base_url',
         'curation.api_key' => 'services.minimax.api_key',
         'curation.model' => 'services.minimax.model',
