@@ -232,4 +232,57 @@ class ApiTokenRevealAndScopesTest extends TestCase
             ->assertSee('hub_briefing')
             ->assertDontSee('skill_scopes');
     }
+
+    public function test_rotating_expired_token_clears_expiration_and_preserves_future_expiration(): void
+    {
+        $admin = User::factory()->create(['is_admin' => true]);
+
+        [$expiredToken, $expiredPlain] = ApiToken::issue(
+            user: $admin,
+            name: 'token-expirado',
+            expiresAt: now()->subDays(5),
+        );
+
+        $this->assertTrue($expiredToken->isExpired());
+
+        $this->withHeaders(['Authorization' => "Bearer {$expiredPlain}"])
+            ->postJson('/api/mcp', [
+                'jsonrpc' => '2.0',
+                'method' => 'tools/call',
+                'params' => ['name' => 'memory_stats', 'arguments' => []],
+                'id' => 1,
+            ])
+            ->assertStatus(401)
+            ->assertJsonPath('error.message', 'Token de API expirado');
+
+        $newPlain = $expiredToken->rotate();
+        $expiredToken->refresh();
+
+        $this->assertNull($expiredToken->expires_at);
+        $this->assertFalse($expiredToken->isExpired());
+        $this->assertTrue($expiredToken->canReveal());
+
+        $this->withHeaders(['Authorization' => "Bearer {$newPlain}"])
+            ->postJson('/api/mcp', [
+                'jsonrpc' => '2.0',
+                'method' => 'tools/call',
+                'params' => ['name' => 'memory_stats', 'arguments' => []],
+                'id' => 2,
+            ])
+            ->assertStatus(200)
+            ->assertJsonMissingPath('error');
+
+        $future = now()->addDays(30)->startOfSecond();
+        [$futureToken] = ApiToken::issue(
+            user: $admin,
+            name: 'token-futuro',
+            expiresAt: $future,
+        );
+
+        $futureToken->rotate();
+        $futureToken->refresh();
+
+        $this->assertNotNull($futureToken->expires_at);
+        $this->assertTrue($futureToken->expires_at->equalTo($future));
+    }
 }

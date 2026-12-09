@@ -149,14 +149,22 @@ class ApiToken extends Model
         return static::sanitizeEnvVarName($this->env_var_name);
     }
 
-    public function rotate(): string
+    public function rotate(?\DateTimeInterface $expiresAt = null): string
     {
         $plain = Str::random(48);
 
-        $this->update([
+        $attributes = [
             'token_hash' => hash('sha256', $plain),
             'encrypted_token' => $plain,
-        ]);
+        ];
+
+        if ($expiresAt !== null) {
+            $attributes['expires_at'] = $expiresAt;
+        } elseif ($this->isExpired()) {
+            $attributes['expires_at'] = null;
+        }
+
+        $this->update($attributes);
 
         return $plain;
     }
