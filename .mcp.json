@@ -1,10 +1,11 @@
 {
   "mcpServers": {
     "dev-memory": {
-      "command": "php",
-      "args": ["artisan", "mcp:serve"],
-      "env": {
-        "APP_ENV": "local"
+      "type": "http",
+      "url": "https://devmemory.fssdev.com.br/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DEV_MEMORY_MCP_TOKEN:-}",
+        "X-MCP-Project-Repo": "nandinhos/dev-memory"
       }
     },
     "dev-memory-docker": {
