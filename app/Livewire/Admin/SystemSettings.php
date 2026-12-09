@@ -2,10 +2,12 @@
 
 namespace App\Livewire\Admin;
 
+use App\Enums\CurationProtocol;
 use App\Models\Setting;
 use App\Services\SettingsService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
 use Livewire\Component;
@@ -20,6 +22,8 @@ use Livewire\Component;
 #[Title('Configurações')]
 class SystemSettings extends Component
 {
+    public string $curationProtocol = 'anthropic';
+
     public string $curationBaseUrl = '';
 
     public string $curationModel = '';
@@ -40,6 +44,8 @@ class SystemSettings extends Component
     public array $context7Test = [];
 
     /** Valores efetivos no carregamento — base para detectar alteração (dirty). */
+    public string $curationProtocolOriginal = 'anthropic';
+
     public string $curationBaseUrlOriginal = '';
 
     public string $curationModelOriginal = '';
@@ -49,11 +55,13 @@ class SystemSettings extends Component
     public function mount(SettingsService $settings): void
     {
         // Campos NÃO-secretos são pré-preenchidos com o valor efetivo.
+        $this->curationProtocol = CurationProtocol::fromSafe((string) config('services.minimax.protocol', 'anthropic'))->value;
         $this->curationBaseUrl = (string) config('services.minimax.base_url');
         $this->curationModel = (string) config('services.minimax.model');
         $this->context7BaseUrl = (string) config('services.context7.base_url');
 
         // Snapshot para detectar alteração — o botão SALVAR só aparece se algo mudar.
+        $this->curationProtocolOriginal = $this->curationProtocol;
         $this->curationBaseUrlOriginal = $this->curationBaseUrl;
         $this->curationModelOriginal = $this->curationModel;
         $this->context7BaseUrlOriginal = $this->context7BaseUrl;
@@ -66,8 +74,24 @@ class SystemSettings extends Component
     public function curationDirty(): bool
     {
         return $this->curationApiKey !== ''
+            || $this->curationProtocol !== $this->curationProtocolOriginal
             || $this->curationBaseUrl !== $this->curationBaseUrlOriginal
             || $this->curationModel !== $this->curationModelOriginal;
+    }
+
+    public function applyCurationPreset(string $presetId): void
+    {
+        foreach (CurationProtocol::presets() as $preset) {
+            if ($preset['id'] === $presetId) {
+                $this->curationProtocol = $preset['protocol'];
+                $this->curationBaseUrl = $preset['base_url'];
+                $this->curationModel = $preset['model'];
+                $this->curationTest = [];
+                unset($this->curationDirty);
+
+                return;
+            }
+        }
     }
 
     /** Há alteração no Context7 a salvar? */
@@ -90,12 +114,16 @@ class SystemSettings extends Component
 
     public function saveCuration(SettingsService $settings): void
     {
+        $validProtocols = array_map(static fn (CurationProtocol $p): string => $p->value, CurationProtocol::cases());
+
         $this->validate([
+            'curationProtocol' => ['required', 'string', Rule::in($validProtocols)],
             'curationBaseUrl' => ['required', 'url', 'max:500'],
             'curationModel' => ['required', 'string', 'max:120'],
             'curationApiKey' => ['nullable', 'string', 'max:2000'],
         ]);
 
+        Setting::put('curation.protocol', $this->curationProtocol);
         Setting::put('curation.base_url', $this->curationBaseUrl);
         Setting::put('curation.model', $this->curationModel);
 
@@ -106,6 +134,7 @@ class SystemSettings extends Component
 
         $settings->applyOverrides();
         $this->curationApiKey = '';
+        $this->curationProtocolOriginal = $this->curationProtocol;
         $this->curationBaseUrlOriginal = $this->curationBaseUrl;
         $this->curationModelOriginal = $this->curationModel;
         unset($this->curationDirty); // recomputa: volta a "limpo" e esconde o SALVAR
@@ -177,38 +206,45 @@ class SystemSettings extends Component
             return;
         }
 
+        $protocol = CurationProtocol::fromSafe($this->curationProtocol);
+
         // Testa o que está digitado AGORA (antes de salvar); chave vazia usa a efetiva.
         $apiKey = $this->curationApiKey !== '' ? $this->curationApiKey : (string) config('services.minimax.api_key');
 
-        if ($apiKey === '') {
+        if ($protocol->requiresApiKey() && $apiKey === '') {
             $this->curationTest = ['type' => 'erro', 'message' => 'Nenhuma chave de API para testar — digite acima ou configure no .env.'];
 
             return;
         }
 
         try {
-            $response = Http::baseUrl($this->curationBaseUrl)
-                ->timeout(20)
-                ->withHeaders([
-                    'x-api-key' => $apiKey,
-                    'anthropic-version' => '2023-06-01',
-                    'x-opencode-session' => 'devmemory-hub',
-                    'User-Agent' => 'devmemory-hub/1.0',
-                ])
-                ->post('/v1/messages', [
-                    'model' => $this->curationModel,
-                    'max_tokens' => 1,
-                    'messages' => [['role' => 'user', 'content' => 'ping']],
-                ]);
+            $req = $protocol->buildRequest(
+                baseUrl: $this->curationBaseUrl,
+                apiKey: $apiKey,
+                model: $this->curationModel,
+                systemPrompt: null,
+                messages: [['role' => 'user', 'content' => 'ping']],
+                maxTokens: 16,
+                temperature: 0.0,
+                jsonMode: false,
+            );
+
+            $response = Http::timeout(20)
+                ->withHeaders($req['headers'])
+                ->post($req['url'], $req['payload']);
 
             if ($response->successful()) {
-                $this->curationTest = ['type' => 'sucesso', 'message' => "Motor OK — {$this->curationModel} respondeu (HTTP {$response->status()})."];
+                $this->curationTest = ['type' => 'sucesso', 'message' => "Motor OK ({$protocol->shortLabel()}) — {$this->curationModel} respondeu (HTTP {$response->status()})."];
             } elseif ($response->status() === 401 || $response->status() === 403) {
                 $this->curationTest = ['type' => 'erro', 'message' => 'Chave inválida ou sem permissão (HTTP '.$response->status().').'];
             } elseif ($response->status() === 429) {
                 $this->curationTest = ['type' => 'aviso', 'message' => 'Cota/limite de taxa atingido (HTTP 429) — a chave é válida, mas a janela de uso está cheia. Aguarde o reset.'];
             } else {
-                $this->curationTest = ['type' => 'erro', 'message' => 'Motor respondeu HTTP '.$response->status().'.'];
+                $detail = $response->json('error.message') ?? $response->json('message') ?? '';
+                $suffix = is_string($detail) && trim($detail) !== ''
+                    ? ' — '.mb_substr(trim($detail), 0, 140)
+                    : '';
+                $this->curationTest = ['type' => 'erro', 'message' => 'Motor respondeu HTTP '.$response->status().$suffix.'.'];
             }
         } catch (\Throwable $e) {
             $this->curationTest = ['type' => 'erro', 'message' => 'Falha de conexão: '.mb_substr($e->getMessage(), 0, 160)];

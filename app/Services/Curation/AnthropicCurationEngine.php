@@ -2,6 +2,7 @@
 
 namespace App\Services\Curation;
 
+use App\Enums\CurationProtocol;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
@@ -35,21 +36,37 @@ class AnthropicCurationEngine implements KnowledgePreparationEngine
 
     private string $model;
 
+    private CurationProtocol $protocol;
+
     /** @var list<string> */
     private array $models;
 
     /**
      * @param  list<string>|null  $models  cadeia explícita (testes/probe);
-     *                                     null usa CurationModelChain.
+     *                                     null usa CurationModelChain (Anthropic) ou modelo único.
      */
-    public function __construct(?string $baseUrl = null, ?string $apiKey = null, ?string $model = null, ?array $models = null)
-    {
+    public function __construct(
+        ?string $baseUrl = null,
+        ?string $apiKey = null,
+        ?string $model = null,
+        ?array $models = null,
+        ?CurationProtocol $protocol = null,
+    ) {
         // "?: ''" cobre env/painel ausentes (config devolve null) sem TypeError nas props string.
         $this->baseUrl = $baseUrl ?? (config('services.minimax.base_url') ?: '');
         $this->apiKey = $apiKey ?? (config('services.minimax.api_key') ?: '');
         $this->model = $model ?? (config('services.minimax.model') ?: '');
+        $this->protocol = $protocol ?? CurationProtocol::fromSafe((string) config('services.minimax.protocol', 'anthropic'));
 
-        $chain = $models ?? CurationModelChain::orderedModelIds();
+        if ($models !== null) {
+            $chain = $models;
+        } elseif ($this->protocol === CurationProtocol::ANTHROPIC) {
+            $chain = CurationModelChain::orderedModelIds();
+        } else {
+            // Para provedores OpenAI, Gemini e Ollama, usa diretamente o modelo configurado
+            // sem contaminar a cadeia com modelos gratuitos exclusivos do OpenCode Go.
+            $chain = $this->model !== '' ? [$this->model] : [];
+        }
 
         if ($model !== null && ! in_array($model, $chain, true)) {
             array_unshift($chain, $model);
@@ -108,8 +125,18 @@ class AnthropicCurationEngine implements KnowledgePreparationEngine
             $this->lastAttempts = $attempt;
 
             try {
-                $response = Http::baseUrl($this->baseUrl)
-                    ->timeout(120)
+                $req = $this->protocol->buildRequest(
+                    baseUrl: $this->baseUrl,
+                    apiKey: $this->apiKey,
+                    model: $model,
+                    systemPrompt: $systemPrompt,
+                    messages: $messages,
+                    maxTokens: 6000,
+                    temperature: self::TEMPERATURE,
+                    jsonMode: true,
+                );
+
+                $response = Http::timeout(120)
                     // Retry só em transiente (conexão, 429, 5xx) com backoff
                     // exponencial respeitando Retry-After — 4xx falha na hora.
                     ->retry(3, function (int $attempt, Throwable $e) {
@@ -124,23 +151,8 @@ class AnthropicCurationEngine implements KnowledgePreparationEngine
                             || ($e instanceof RequestException
                                 && in_array($e->response->status(), [429, 500, 502, 503, 504], true));
                     })
-                    ->withHeaders([
-                        'x-api-key' => $this->apiKey,
-                        'anthropic-version' => '2023-06-01',
-                        // OpenCode Go exige sessão estável (HTTP 400
-                        // MissingSessionID sem ela, provado em prod) e
-                        // User-Agent próprio; inofensivo nos demais
-                        // endpoints Anthropic-compatible.
-                        'x-opencode-session' => 'devmemory-hub',
-                        'User-Agent' => 'devmemory-hub/1.0',
-                    ])
-                    ->post('/v1/messages', [
-                        'model' => $model,
-                        'max_tokens' => 6000,
-                        'temperature' => self::TEMPERATURE,
-                        'system' => $systemPrompt,
-                        'messages' => $messages,
-                    ])
+                    ->withHeaders($req['headers'])
+                    ->post($req['url'], $req['payload'])
                     ->throw();
             } catch (RequestException $e) {
                 throw new CurationFailedException(
@@ -154,12 +166,9 @@ class AnthropicCurationEngine implements KnowledgePreparationEngine
                 );
             }
 
-            $this->lastUsage = $response->json('usage');
-
-            $text = collect($response->json('content', []))
-                ->where('type', 'text')
-                ->pluck('text')
-                ->implode('');
+            $jsonBody = is_array($response->json()) ? $response->json() : [];
+            $this->lastUsage = $this->protocol->extractUsage($jsonBody);
+            $text = $this->protocol->extractText($jsonBody);
 
             try {
                 return $validator($this->extractJson($text));
@@ -184,15 +193,23 @@ class AnthropicCurationEngine implements KnowledgePreparationEngine
     {
         // Proveniência real: derivada do endpoint efetivo (a tela de
         // configurações permite trocar de provider sem tocar em código).
-        $host = (string) (parse_url($this->baseUrl, PHP_URL_HOST) ?: '');
+        $host = strtolower((string) (parse_url($this->baseUrl, PHP_URL_HOST) ?: ''));
         $provider = match (true) {
             str_contains($host, 'minimax') || $host === '' => 'minimax',
+            str_contains($host, 'opencode') => 'opencode',
             str_contains($host, 'anthropic') => 'anthropic',
+            str_contains($host, 'openrouter') => 'openrouter',
+            str_contains($host, 'openai') => 'openai',
+            str_contains($host, 'groq') => 'groq',
+            str_contains($host, 'deepseek') => 'deepseek',
+            str_contains($host, 'googleapis') || str_contains($host, 'gemini') => 'gemini',
+            str_contains($host, 'ollama') || $this->protocol === CurationProtocol::OLLAMA => 'ollama',
             default => $host,
         };
 
         return [
             'provider' => $provider,
+            'protocol' => $this->protocol->value,
             'model' => $this->lastModel ?? $this->model,
             'prompt_version' => self::PROMPT_VERSION,
             'temperature' => self::TEMPERATURE,

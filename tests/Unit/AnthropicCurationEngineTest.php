@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Enums\CurationProtocol;
 use App\Services\Curation\AnthropicCurationEngine;
 use App\Services\Curation\CurationFailedException;
 use Illuminate\Support\Facades\Http;
@@ -136,5 +137,98 @@ class AnthropicCurationEngineTest extends TestCase
         $this->expectExceptionMessageMatches('/HTTP 401/');
 
         $this->engine()->prepare('captura de teste');
+    }
+
+    public function test_supports_openai_compatible_protocol_and_url_normalization(): void
+    {
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => $this->validDraftJson()]]],
+                'usage' => ['prompt_tokens' => 42, 'completion_tokens' => 18],
+            ], 200),
+        ]);
+
+        $engine = new AnthropicCurationEngine(
+            baseUrl: 'https://api.openai.com/v1',
+            apiKey: 'sk-openai-test',
+            model: 'gpt-4o-mini',
+            protocol: CurationProtocol::OPENAI,
+        );
+
+        $draft = $engine->prepare('captura openai');
+
+        $this->assertSame('error', $draft->category);
+        $this->assertSame('gpt-4o-mini', $engine->lastModel);
+        $this->assertSame('openai', $engine->lastMeta()['provider']);
+        $this->assertSame('openai', $engine->lastMeta()['protocol']);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.openai.com/v1/chat/completions'
+            && $request->header('Authorization')[0] === 'Bearer sk-openai-test'
+            && $request['model'] === 'gpt-4o-mini'
+            && $request['messages'][0]['role'] === 'system');
+    }
+
+    public function test_supports_google_gemini_native_protocol(): void
+    {
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent' => Http::response([
+                'candidates' => [
+                    ['content' => ['parts' => [['text' => $this->validDraftJson()]]]],
+                ],
+                'usageMetadata' => [
+                    'promptTokenCount' => 100,
+                    'candidatesTokenCount' => 50,
+                    'totalTokenCount' => 150,
+                ],
+            ], 200),
+        ]);
+
+        $engine = new AnthropicCurationEngine(
+            baseUrl: 'https://generativelanguage.googleapis.com',
+            apiKey: 'AIza-gemini-test',
+            model: 'gemini-2.5-flash',
+            protocol: CurationProtocol::GEMINI,
+        );
+
+        $draft = $engine->prepare('captura gemini');
+
+        $this->assertSame('error', $draft->category);
+        $this->assertSame('gemini', $engine->lastMeta()['provider']);
+        $this->assertSame('gemini', $engine->lastMeta()['protocol']);
+        $this->assertSame(100, $engine->lastUsage['input_tokens']);
+        $this->assertSame(50, $engine->lastUsage['output_tokens']);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/v1beta/models/gemini-2.5-flash:generateContent')
+            && $request->header('x-goog-api-key')[0] === 'AIza-gemini-test'
+            && $request['generationConfig']['responseMimeType'] === 'application/json');
+    }
+
+    public function test_supports_ollama_native_protocol_without_api_key(): void
+    {
+        Http::fake([
+            'https://ollama.example.test/api/chat' => Http::response([
+                'message' => ['role' => 'assistant', 'content' => $this->validDraftJson()],
+                'prompt_eval_count' => 88,
+                'eval_count' => 33,
+            ], 200),
+        ]);
+
+        $engine = new AnthropicCurationEngine(
+            baseUrl: 'https://ollama.example.test',
+            apiKey: '',
+            model: 'qwen2.5:14b',
+            protocol: CurationProtocol::OLLAMA,
+        );
+
+        $draft = $engine->prepare('captura ollama');
+
+        $this->assertSame('error', $draft->category);
+        $this->assertSame('ollama', $engine->lastMeta()['protocol']);
+        $this->assertSame(88, $engine->lastUsage['input_tokens']);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://ollama.example.test/api/chat'
+            && ! $request->hasHeader('Authorization')
+            && $request['stream'] === false
+            && $request['format'] === 'json');
     }
 }
