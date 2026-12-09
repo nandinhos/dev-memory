@@ -192,4 +192,50 @@ class SystemSettingsTest extends TestCase
             ->call('dismissContext7Test')
             ->assertSet('context7Test', []);
     }
+
+    public function test_preset_applies_protocol_base_url_model_and_persists(): void
+    {
+        Livewire::test(SystemSettings::class)
+            ->call('applyCurationPreset', 'openai')
+            ->assertSet('curationProtocol', 'openai')
+            ->assertSet('curationBaseUrl', 'https://api.openai.com/v1')
+            ->assertSet('curationModel', 'gpt-4o-mini')
+            ->assertSee('SALVAR MOTOR')
+            ->call('saveCuration')
+            ->assertHasNoErrors();
+
+        $this->assertSame('openai', Setting::get('curation.protocol'));
+        $this->assertSame('openai', config('services.minimax.protocol'));
+    }
+
+    public function test_curation_connection_supports_openai_gemini_and_keyless_ollama(): void
+    {
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => 'pong']]]], 200),
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent' => Http::response(['candidates' => []], 200),
+            'https://ollama.example.dev/api/chat' => Http::response(['message' => ['content' => 'pong']], 200),
+        ]);
+
+        Livewire::test(SystemSettings::class)
+            ->call('applyCurationPreset', 'openai')
+            ->set('curationApiKey', 'sk-openai')
+            ->call('testCuration')
+            ->assertSet('curationTest.type', 'sucesso');
+
+        Livewire::test(SystemSettings::class)
+            ->call('applyCurationPreset', 'gemini')
+            ->set('curationApiKey', 'AIza-gemini')
+            ->call('testCuration')
+            ->assertSet('curationTest.type', 'sucesso');
+
+        config(['services.minimax.api_key' => '']);
+
+        Livewire::test(SystemSettings::class)
+            ->set('curationProtocol', 'ollama')
+            ->set('curationBaseUrl', 'https://ollama.example.dev')
+            ->set('curationModel', 'qwen2.5:14b')
+            ->set('curationApiKey', '')
+            ->call('testCuration')
+            ->assertSet('curationTest.type', 'sucesso');
+    }
 }

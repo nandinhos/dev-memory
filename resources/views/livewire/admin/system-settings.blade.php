@@ -20,24 +20,71 @@
     @endphp
 
     {{-- ===================== MOTOR DE CURADORIA ===================== --}}
+    @php
+        $activeProtocol = \App\Enums\CurationProtocol::fromSafe($curationProtocol);
+        $resolvedEndpointPreview = $curationBaseUrl !== ''
+            ? $activeProtocol->resolveEndpoint($curationBaseUrl, $curationModel !== '' ? $curationModel : '{modelo}')
+            : '';
+    @endphp
     <form wire:submit="saveCuration" class="bg-neo-white neo-border shadow-neo p-6 mb-6">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h2 class="font-heading text-lg m-0">Motor de curadoria</h2>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
+                <span class="{{ $activeProtocol->badgeClass() }} border-2 border-black px-2 py-0.5 text-[10px] font-black uppercase">PROTOCOLO: {{ strtoupper($activeProtocol->shortLabel()) }}</span>
                 @php [$cor, $txt] = $badge($sources['curation.api_key'] ?? 'nenhuma'); @endphp
                 <span class="{{ $cor }} border-2 border-black px-2 py-0.5 text-[10px] font-black uppercase">CHAVE: {{ $txt }}</span>
             </div>
         </div>
-        <p class="text-xs font-mono text-gray-500 mb-4">Qualquer endpoint Anthropic-compatible (MiniMax, Anthropic, proxy local). É quem transforma capturas em memórias curadas.</p>
+        <p class="text-xs font-mono text-gray-500 mb-4">Conecte provedores via Anthropic Messages, OpenAI Compatible (OpenAI, OpenRouter, Groq, DeepSeek, vLLM), Google Gemini Native ou Ollama. É quem transforma capturas em memórias curadas.</p>
 
-        <div class="grid md:grid-cols-2 gap-4">
-            <x-neo.input rotulo="BASE URL" wire:model.live.debounce.400ms="curationBaseUrl" placeholder="https://api.minimax.io/anthropic" :erro="$errors->first('curationBaseUrl')" />
-            <x-neo.input rotulo="MODELO" wire:model.live.debounce.400ms="curationModel" placeholder="MiniMax-M2.5" :erro="$errors->first('curationModel')" />
+        {{-- Presets rápidos de provedores (1 clique) --}}
+        <div class="mb-4">
+            <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-gray-500 mb-2">PRESETS RÁPIDOS (PREENCHE PROTOCOLO, BASE URL E MODELO)</span>
+            <div class="flex flex-wrap gap-1.5">
+                @foreach (\App\Enums\CurationProtocol::presets() as $preset)
+                    @php
+                        $isCurrentPreset = $curationProtocol === $preset['protocol']
+                            && rtrim(trim($curationBaseUrl), '/') === rtrim($preset['base_url'], '/');
+                    @endphp
+                    <button type="button"
+                            wire:click="applyCurationPreset('{{ $preset['id'] }}')"
+                            class="px-2.5 py-1 text-[11px] font-mono font-bold border-2 border-black cursor-pointer transition-colors {{ $isCurrentPreset ? 'bg-black text-neo-green shadow-neo-sm' : 'bg-neo-bg text-black hover:bg-neo-yellow' }}">
+                        {{ $preset['label'] }}
+                    </button>
+                @endforeach
+            </div>
         </div>
 
+        <div class="grid md:grid-cols-3 gap-4">
+            <div>
+                <label class="block text-xs font-mono font-bold uppercase tracking-wider mb-1.5" for="curation-protocol">PROTOCOLO DA API</label>
+                <select id="curation-protocol"
+                        wire:model.live="curationProtocol"
+                        class="w-full bg-neo-white neo-border-sm px-3 py-2 font-mono text-sm focus:outline-none focus:bg-neo-yellow/20">
+                    @foreach (\App\Enums\CurationProtocol::cases() as $proto)
+                        <option value="{{ $proto->value }}">{{ $proto->label() }}</option>
+                    @endforeach
+                </select>
+                @error('curationProtocol')
+                    <p class="text-xs font-mono text-neo-magenta font-bold mt-1">{{ $message }}</p>
+                @enderror
+            </div>
+            <x-neo.input rotulo="BASE URL" wire:model.live.debounce.400ms="curationBaseUrl" placeholder="https://api.openai.com/v1" :erro="$errors->first('curationBaseUrl')" />
+            <x-neo.input rotulo="MODELO" wire:model.live.debounce.400ms="curationModel" placeholder="gpt-4o-mini" :erro="$errors->first('curationModel')" />
+        </div>
+
+        @if ($resolvedEndpointPreview !== '')
+            <div class="mt-3 bg-neo-bg neo-border-sm px-3 py-2 text-[11px] font-mono text-gray-700 flex flex-wrap items-center justify-between gap-2">
+                <span class="break-all"><strong class="text-black">POST</strong> {{ $resolvedEndpointPreview }}</span>
+                <span class="text-gray-500">{{ $activeProtocol->authHint() }}</span>
+            </div>
+        @endif
+
         <div class="mt-4">
-            <x-neo.input tipo="password" rotulo="CHAVE DE API (write-only — nunca é re-exibida)" wire:model.live.debounce.400ms="curationApiKey"
-                placeholder="{{ ($sources['curation.api_key'] ?? '') === 'nenhuma' ? 'cole a chave do provider' : '•••••••• configurada — preencha só para substituir' }}"
+            <x-neo.input tipo="password"
+                rotulo="{{ $activeProtocol->requiresApiKey() ? 'CHAVE DE API (write-only — nunca é re-exibida)' : 'CHAVE DE API (opcional para Ollama — write-only)' }}"
+                wire:model.live.debounce.400ms="curationApiKey"
+                placeholder="{{ ($sources['curation.api_key'] ?? '') === 'nenhuma' ? ($activeProtocol->requiresApiKey() ? 'cole a chave do provider' : 'opcional — deixe vazio para Ollama sem autenticação') : '•••••••• configurada — preencha só para substituir' }}"
                 :erro="$errors->first('curationApiKey')" autocomplete="off" />
         </div>
 
