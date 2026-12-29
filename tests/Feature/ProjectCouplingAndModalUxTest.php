@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\TokenScope;
 use App\Livewire\Admin\ApiTokens;
 use App\Models\ApiToken;
 use App\Models\Project;
@@ -149,6 +150,106 @@ class ProjectCouplingAndModalUxTest extends TestCase
         $this->assertSame('verified', $okPayload['status']);
         $this->assertSame('verified', $token->fresh()->handshake_status);
         $this->assertNotNull($token->fresh()->coupled_at);
+    }
+
+    public function test_project_couple_check_fails_closed_for_unlinked_invalid_header_mismatch_and_only_verifies_match(): void
+    {
+        $admin = User::factory()->create(['is_admin' => true]);
+        $user = User::factory()->create(['is_admin' => false]);
+
+        $boundProject = Project::create([
+            'user_id' => $user->id,
+            'name' => 'App Estrito',
+            'slug' => 'app-estrito',
+            'repository_slug' => 'org/app-estrito',
+            'repository_url' => 'https://github.com/org/app-estrito',
+        ]);
+        $unlinkedProject = Project::create([
+            'user_id' => $user->id,
+            'name' => 'App Sem Repo',
+            'slug' => 'app-sem-repo',
+            'repository_slug' => null,
+            'repository_url' => null,
+        ]);
+
+        [$strictToken, $strictPlain] = ApiToken::issue($user, 'token-estrito-cc', project: $boundProject, strictRepoCheck: true);
+        [$unlinkedToken, $unlinkedPlain] = ApiToken::issue($user, 'token-sem-repo-cc', project: $unlinkedProject, strictRepoCheck: true);
+        [$globalToken, $globalPlain] = ApiToken::issue($admin, 'token-global-cc', scope: TokenScope::GLOBAL);
+        [$personalToken, $personalPlain] = ApiToken::issue($user, 'token-pessoal-cc', scope: TokenScope::PERSONAL);
+
+        $callCoupleCheck = function (string $plain, string $repositoryUrl, int $id): array {
+            $this->flushHeaders();
+            $response = $this->withHeaders(['Authorization' => "Bearer {$plain}"])
+                ->postJson('/api/mcp', [
+                    'jsonrpc' => '2.0',
+                    'method' => 'tools/call',
+                    'params' => [
+                        'name' => 'project_couple_check',
+                        'arguments' => ['repository_url' => $repositoryUrl],
+                    ],
+                    'id' => $id,
+                ])
+                ->assertOk();
+
+            $rawText = (string) $response->json('result.content.0.text');
+            $this->assertStringNotContainsString($plain, $rawText);
+
+            return json_decode($rawText, true, flags: JSON_THROW_ON_ERROR);
+        };
+
+        // unlinked: projeto sem repositório vinculado + entrada inválida (auto-bind não ocorre)
+        $unlinkedProjectPayload = $callCoupleCheck($unlinkedPlain, 'not-a-repo', 1);
+        $this->assertFalse($unlinkedProjectPayload['verified']);
+        $this->assertSame('unlinked', $unlinkedProjectPayload['status']);
+        $this->assertFalse($unlinkedProjectPayload['strict_blocked']);
+        $this->assertNull($unlinkedProjectPayload['expected_repository']);
+        $this->assertNull($unlinkedProjectPayload['detected_repository']);
+        $this->assertNull($unlinkedToken->fresh()->handshake_status);
+        $this->assertNull($unlinkedToken->fresh()->coupled_at);
+        $this->assertNull($unlinkedProject->fresh()->repository_slug);
+
+        // unlinked: tokens global e personal nunca podem retornar verified: true
+        foreach ([[$globalToken, $globalPlain, 'global', 2], [$personalToken, $personalPlain, 'personal', 3]] as [$token, $plain, $expectedScope, $id]) {
+            $payload = $callCoupleCheck($plain, 'org/app-estrito', $id);
+            $this->assertFalse($payload['verified']);
+            $this->assertSame('unlinked', $payload['status']);
+            $this->assertSame($expectedScope, $payload['scope']);
+            $this->assertFalse($payload['strict_blocked']);
+            $this->assertNull($payload['expected_repository']);
+            $this->assertSame('org/app-estrito', $payload['detected_repository']);
+            $this->assertNull($token->fresh()->handshake_status);
+            $this->assertNull($token->fresh()->coupled_at);
+        }
+
+        // invalid_header: nunca retorna verified: true e nunca ecoa segredo/entrada bruta
+        $fakeSecret = 'FAKE_SECRET_VALUE_987654';
+        $invalidPayload = $callCoupleCheck($strictPlain, "Bearer {$fakeSecret}", 4);
+        $this->assertFalse($invalidPayload['verified']);
+        $this->assertSame('invalid_header', $invalidPayload['status']);
+        $this->assertTrue($invalidPayload['strict_blocked']);
+        $this->assertSame('org/app-estrito', $invalidPayload['expected_repository']);
+        $this->assertNull($invalidPayload['detected_repository']);
+        $this->assertStringNotContainsString($fakeSecret, (string) json_encode($invalidPayload));
+        $this->assertSame('invalid_header', $strictToken->fresh()->handshake_status);
+        $this->assertNull($strictToken->fresh()->coupled_at);
+
+        // mismatch: retorna verified: false com strict_blocked true quando strict_repo_check está ativo
+        $mismatchPayload = $callCoupleCheck($strictPlain, 'https://github.com/org/outro-repo.git', 5);
+        $this->assertFalse($mismatchPayload['verified']);
+        $this->assertSame('mismatch', $mismatchPayload['status']);
+        $this->assertTrue($mismatchPayload['strict_blocked']);
+        $this->assertSame('org/app-estrito', $mismatchPayload['expected_repository']);
+        $this->assertSame('org/outro-repo', $mismatchPayload['detected_repository']);
+        $this->assertSame('mismatch', $strictToken->fresh()->handshake_status);
+        $this->assertNull($strictToken->fresh()->coupled_at);
+
+        // verified: somente repositório correspondente devolve verified: true
+        $verifiedPayload = $callCoupleCheck($strictPlain, 'https://github.com/Org/App-Estrito.git', 6);
+        $this->assertTrue($verifiedPayload['verified']);
+        $this->assertSame('verified', $verifiedPayload['status']);
+        $this->assertSame('org/app-estrito', $verifiedPayload['repository']);
+        $this->assertSame('verified', $strictToken->fresh()->handshake_status);
+        $this->assertNotNull($strictToken->fresh()->coupled_at);
     }
 
     public function test_strict_repo_check_blocks_requests_from_wrong_or_missing_repo_header(): void

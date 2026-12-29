@@ -8,6 +8,7 @@ use App\Enums\MemoryScope;
 use App\Enums\MemoryType;
 use App\Enums\SkillScope;
 use App\Enums\SkillStatus;
+use App\Enums\TokenScope;
 use App\Jobs\CurateCaptureJob;
 use App\Models\ApiToken;
 use App\Models\Memory;
@@ -1163,35 +1164,80 @@ class MemoryMcpServer
 
         $check = $this->token->verifyRepositoryHandshake($repoInput, autoBindIfEmpty: true);
 
-        if ($check['status'] === 'mismatch') {
+        if ($check['status'] === 'verified') {
+            $freshToken = $this->token->fresh(['project']);
+
             return [
-                'verified' => false,
-                'status' => 'mismatch',
-                'strict_blocked' => $check['blocked'],
-                'token_name' => $this->token->name,
-                'project' => $this->token->project?->slug,
-                'expected_repository' => $check['bound_repository'],
-                'detected_repository' => $check['reported_repository'],
-                'message' => "ALERTA DE CROSSCHECK: O token '{$this->token->name}' pertence ao repositório '{$check['bound_repository']}', mas foi acionado em '{$check['reported_repository']}'.",
+                'verified' => true,
+                'status' => 'verified',
+                'token_name' => $freshToken->name,
+                'scope' => $freshToken->effectiveScope()->value,
+                'project' => $freshToken->project?->slug,
+                'repository' => $freshToken->project?->repository_slug ?? $check['reported_repository'],
+                'repository_url' => $freshToken->project?->repository_url,
+                'strict_repo_check' => (bool) $freshToken->strict_repo_check,
+                'coupled_at' => $freshToken->coupled_at?->toIso8601String(),
+                'branch' => isset($args['branch']) ? (string) $args['branch'] : null,
+                'client' => isset($args['client']) ? (string) $args['client'] : null,
+                'message' => 'Acoplamento MCP verificado com sucesso! Repositório GitHub e token conferem.',
             ];
         }
 
-        $freshToken = $this->token->fresh(['project']);
+        $isProjectScope = $this->token->effectiveScope() === TokenScope::PROJECT;
 
-        return [
-            'verified' => true,
-            'status' => 'verified',
-            'token_name' => $freshToken->name,
-            'scope' => $freshToken->effectiveScope()->value,
-            'project' => $freshToken->project?->slug,
-            'repository' => $freshToken->project?->repository_slug ?? $check['reported_repository'],
-            'repository_url' => $freshToken->project?->repository_url,
-            'strict_repo_check' => (bool) $freshToken->strict_repo_check,
-            'coupled_at' => $freshToken->coupled_at?->toIso8601String(),
-            'branch' => isset($args['branch']) ? (string) $args['branch'] : null,
-            'client' => isset($args['client']) ? (string) $args['client'] : null,
-            'message' => 'Acoplamento MCP verificado com sucesso! Repositório GitHub e token conferem.',
-        ];
+        return match ($check['status']) {
+            'mismatch' => [
+                'verified' => false,
+                'status' => 'mismatch',
+                'strict_blocked' => (bool) $check['blocked'],
+                'token_name' => $this->token->name,
+                'project' => $isProjectScope ? $this->token->project?->slug : null,
+                'expected_repository' => $check['bound_repository'],
+                'detected_repository' => $check['reported_repository'],
+                'message' => "ALERTA DE CROSSCHECK: O token '{$this->token->name}' pertence ao repositório '{$check['bound_repository']}', mas foi acionado em '{$check['reported_repository']}'.",
+            ],
+            'invalid_header' => [
+                'verified' => false,
+                'status' => 'invalid_header',
+                'strict_blocked' => (bool) $check['blocked'],
+                'token_name' => $this->token->name,
+                'project' => $isProjectScope ? $this->token->project?->slug : null,
+                'expected_repository' => $check['bound_repository'],
+                'detected_repository' => null,
+                'message' => "Formato de repositório inválido no crosscheck do token '{$this->token->name}'. Use 'owner/repo' ou uma URL GitHub válida para '{$check['bound_repository']}'.",
+            ],
+            'unlinked' => [
+                'verified' => false,
+                'status' => 'unlinked',
+                'strict_blocked' => (bool) $check['blocked'],
+                'token_name' => $this->token->name,
+                'scope' => $this->token->effectiveScope()->value,
+                'project' => $isProjectScope ? $this->token->project?->slug : null,
+                'expected_repository' => null,
+                'detected_repository' => $check['reported_repository'],
+                'message' => "Token '{$this->token->name}' não possui repositório GitHub vinculado para crosscheck.",
+            ],
+            'pending' => [
+                'verified' => false,
+                'status' => 'pending',
+                'strict_blocked' => (bool) $check['blocked'],
+                'token_name' => $this->token->name,
+                'project' => $isProjectScope ? $this->token->project?->slug : null,
+                'expected_repository' => $check['bound_repository'],
+                'detected_repository' => null,
+                'message' => "Crosscheck pendente para o token '{$this->token->name}': informe um repositório GitHub válido correspondente a '{$check['bound_repository']}'.",
+            ],
+            default => [
+                'verified' => false,
+                'status' => 'unverified',
+                'strict_blocked' => (bool) ($check['blocked'] ?? false),
+                'token_name' => $this->token->name,
+                'project' => $isProjectScope ? $this->token->project?->slug : null,
+                'expected_repository' => $check['bound_repository'] ?? null,
+                'detected_repository' => $check['reported_repository'] ?? null,
+                'message' => "Acoplamento não pôde ser verificado para o token '{$this->token->name}'.",
+            ],
+        };
     }
 
     private function toolMemoryIngest(array $args): array
