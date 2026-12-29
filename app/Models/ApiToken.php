@@ -169,6 +169,47 @@ class ApiToken extends Model
         return $plain;
     }
 
+    public function isStrictRepoCheckActive(): bool
+    {
+        return $this->effectiveScope() === TokenScope::PROJECT && (bool) $this->strict_repo_check;
+    }
+
+    public static function normalizeRepositorySlug(?string $reportedRepo): ?string
+    {
+        if (is_string($reportedRepo)) {
+            $clean = preg_replace('/[?#].*$/', '', trim($reportedRepo)) ?? '';
+            $path = null;
+
+            if (preg_match('#^(?:https?|ssh|git)://[^/]+(/.*)$#i', $clean, $matches)) {
+                $path = $matches[1];
+            } elseif (preg_match('#^[^/@\s]+@[^:/\s]+:(.*)$#i', $clean, $matches)) {
+                $path = $matches[1];
+            }
+
+            if ($path !== null) {
+                foreach (explode('/', $path) as $segment) {
+                    if ($segment === '.' || $segment === '..') {
+                        return null;
+                    }
+                }
+            }
+        }
+
+        $slug = Project::parseRepositorySlug($reportedRepo);
+
+        if ($slug === null) {
+            return null;
+        }
+
+        foreach (explode('/', $slug) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                return null;
+            }
+        }
+
+        return $slug;
+    }
+
     /**
      * Realiza o crosscheck entre o repositório Git reportado pelo cliente MCP
      * e o repositório GitHub vinculado ao projeto deste token.
@@ -177,9 +218,20 @@ class ApiToken extends Model
      */
     public function verifyRepositoryHandshake(?string $reportedRepo, bool $autoBindIfEmpty = false): array
     {
+        $hasNonEmptyInput = is_string($reportedRepo) && trim($reportedRepo) !== '';
+        $reportedSlug = static::normalizeRepositorySlug($reportedRepo);
+
+        if ($this->effectiveScope() !== TokenScope::PROJECT) {
+            return [
+                'status' => 'unlinked',
+                'bound_repository' => null,
+                'reported_repository' => $reportedSlug,
+                'blocked' => false,
+            ];
+        }
+
         $this->loadMissing('project');
-        $reportedSlug = Project::parseRepositorySlug($reportedRepo);
-        $expectedSlug = $this->project?->repository_slug;
+        $expectedSlug = static::normalizeRepositorySlug($this->project?->repository_slug);
 
         if ($expectedSlug === null && $autoBindIfEmpty && $reportedSlug !== null && $this->project !== null) {
             $this->project->update([
@@ -190,37 +242,37 @@ class ApiToken extends Model
         }
 
         if ($expectedSlug === null) {
-            if ($reportedSlug !== null) {
-                if ($this->handshake_status !== 'verified' || $this->last_handshake_repo !== $reportedSlug) {
-                    $this->forceFill([
-                        'handshake_status' => 'verified',
-                        'last_handshake_repo' => $reportedSlug,
-                        'coupled_at' => $this->coupled_at ?? now(),
-                    ])->save();
-                }
-
-                return [
-                    'status' => 'verified',
-                    'bound_repository' => null,
-                    'reported_repository' => $reportedSlug,
-                    'blocked' => false,
-                ];
-            }
-
             return [
                 'status' => 'unlinked',
                 'bound_repository' => null,
-                'reported_repository' => null,
+                'reported_repository' => $reportedSlug,
                 'blocked' => false,
             ];
         }
 
+        $isStrict = $this->isStrictRepoCheckActive();
+
         if ($reportedSlug === null) {
+            if ($hasNonEmptyInput) {
+                if ($this->handshake_status !== 'invalid_header') {
+                    $this->forceFill([
+                        'handshake_status' => 'invalid_header',
+                    ])->save();
+                }
+
+                return [
+                    'status' => 'invalid_header',
+                    'bound_repository' => $expectedSlug,
+                    'reported_repository' => null,
+                    'blocked' => $isStrict,
+                ];
+            }
+
             return [
                 'status' => $this->handshake_status ?? 'pending',
                 'bound_repository' => $expectedSlug,
                 'reported_repository' => null,
-                'blocked' => (bool) $this->strict_repo_check,
+                'blocked' => $isStrict,
             ];
         }
 
@@ -252,7 +304,7 @@ class ApiToken extends Model
             'status' => 'mismatch',
             'bound_repository' => $expectedSlug,
             'reported_repository' => $reportedSlug,
-            'blocked' => (bool) $this->strict_repo_check,
+            'blocked' => $isStrict,
         ];
     }
 
