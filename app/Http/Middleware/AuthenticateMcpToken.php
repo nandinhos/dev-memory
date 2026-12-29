@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\TokenScope;
 use App\Models\ApiToken;
 use Closure;
 use Illuminate\Http\Request;
@@ -23,39 +24,49 @@ class AuthenticateMcpToken
             ], 401);
         }
 
-        $headerRepo = $request->header('X-MCP-Project-Repo');
+        $payload = $request->json()->all();
+        $payload = is_array($payload) ? $payload : [];
+        $requestId = $payload['id'] ?? null;
 
-        if (is_string($headerRepo) && trim($headerRepo) !== '') {
-            $check = $token->verifyRepositoryHandshake($headerRepo);
+        $allRepoHeaders = $request->headers->all('x-mcp-project-repo');
+        $nonEmptyHeaders = array_values(array_filter(
+            $allRepoHeaders,
+            static fn (mixed $value): bool => is_string($value) && trim($value) !== '',
+        ));
+        $hasDuplicateHeaders = count($nonEmptyHeaders) > 1;
+        $hasHeader = count($nonEmptyHeaders) > 0;
+        $headerRepo = $hasDuplicateHeaders ? 'invalid-duplicate-header' : ($nonEmptyHeaders[0] ?? null);
+        $isDiscoveryOrHandshake = $this->isDiscoveryOrHandshake($payload);
 
-            if ($check['blocked']) {
-                return response()->json([
-                    'jsonrpc' => '2.0',
-                    'error' => [
-                        'code' => -32003,
-                        'message' => "Crosscheck GitHub bloqueou a requisição: este token é exclusivo de '{$check['bound_repository']}', mas foi usado em '{$check['reported_repository']}'.",
-                    ],
-                    'id' => $request->input('id'),
-                ], 403);
-            }
-        } elseif ($token->strict_repo_check) {
-            $token->loadMissing('project');
-            $expectedRepo = $token->project?->repository_slug;
-            $method = (string) $request->input('method', '');
-            $toolName = (string) $request->input('params.name', '');
-            $isDiscoveryOrHandshake = in_array($method, ['initialize', 'tools/list', 'resources/list'], true)
-                || str_starts_with($method, 'notifications/')
-                || ($method === 'tools/call' && $toolName === 'project_couple_check');
+        if ($token->effectiveScope() === TokenScope::PROJECT) {
+            $reportedSlug = ($hasHeader && ! $hasDuplicateHeaders)
+                ? ApiToken::normalizeRepositorySlug($headerRepo)
+                : null;
 
-            if ($expectedRepo !== null && ! $isDiscoveryOrHandshake) {
-                return response()->json([
-                    'jsonrpc' => '2.0',
-                    'error' => [
-                        'code' => -32003,
-                        'message' => "Trava estrita ativa para '{$expectedRepo}': inclua o header 'X-MCP-Project-Repo: {$expectedRepo}' na configuração MCP do projeto.",
-                    ],
-                    'id' => $request->input('id'),
-                ], 403);
+            if ($hasHeader) {
+                $shouldVerify = $reportedSlug !== null || ! $isDiscoveryOrHandshake;
+
+                if ($shouldVerify) {
+                    $check = $token->verifyRepositoryHandshake($headerRepo);
+
+                    if ($check['blocked']) {
+                        $message = $reportedSlug === null
+                            ? "Crosscheck GitHub bloqueou a requisição: o header 'X-MCP-Project-Repo' está em formato inválido para este token exclusivo de '{$check['bound_repository']}'. Use 'owner/repo' ou uma URL GitHub válida."
+                            : "Crosscheck GitHub bloqueou a requisição: este token é exclusivo de '{$check['bound_repository']}', mas foi usado em '{$check['reported_repository']}'.";
+
+                        return $this->forbiddenResponse($requestId, $message);
+                    }
+                }
+            } elseif ($token->isStrictRepoCheckActive()) {
+                $token->loadMissing('project');
+                $expectedRepo = ApiToken::normalizeRepositorySlug($token->project?->repository_slug);
+
+                if ($expectedRepo !== null && ! $isDiscoveryOrHandshake) {
+                    return $this->forbiddenResponse(
+                        $requestId,
+                        "Trava estrita ativa para '{$expectedRepo}': inclua o header 'X-MCP-Project-Repo: {$expectedRepo}' na configuração MCP do projeto."
+                    );
+                }
             }
         }
 
@@ -67,5 +78,38 @@ class AuthenticateMcpToken
         $request->attributes->set('mcp_token', $token);
 
         return $next($request);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function isDiscoveryOrHandshake(array $payload): bool
+    {
+        $method = $payload['method'] ?? null;
+
+        if (! is_string($method)) {
+            return false;
+        }
+
+        $params = $payload['params'] ?? null;
+        $toolName = is_array($params) && is_string($params['name'] ?? null)
+            ? $params['name']
+            : null;
+
+        return in_array($method, ['initialize', 'tools/list', 'resources/list'], true)
+            || str_starts_with($method, 'notifications/')
+            || ($method === 'tools/call' && $toolName === 'project_couple_check');
+    }
+
+    private function forbiddenResponse(mixed $requestId, string $message): Response
+    {
+        return response()->json([
+            'jsonrpc' => '2.0',
+            'error' => [
+                'code' => -32003,
+                'message' => $message,
+            ],
+            'id' => $requestId,
+        ], 403);
     }
 }
